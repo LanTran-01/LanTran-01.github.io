@@ -2,9 +2,6 @@ import { useMemo } from 'react';
 import {
   ChevronDown,
   ChevronRight,
-  ChevronsDownUp,
-  ChevronsUpDown,
-  Crosshair,
   Eye,
   EyeOff,
   Search,
@@ -43,9 +40,9 @@ export function HardwareExplorerTree() {
   const searchQuery = useExplorerStore((s) => s.searchQuery);
   const setSearchQuery = useExplorerStore((s) => s.setSearchQuery);
   const selectComponent = useExplorerStore((s) => s.selectComponent);
+  const exitFocusedView = useExplorerStore((s) => s.exitFocusedView);
   const setHoveredId = useExplorerStore((s) => s.setHoveredId);
   const toggleTreeExpanded = useExplorerStore((s) => s.toggleTreeExpanded);
-  const expandAllTree = useExplorerStore((s) => s.expandAllTree);
   const collapseAllTree = useExplorerStore((s) => s.collapseAllTree);
   const toggleHidden = useExplorerStore((s) => s.toggleHidden);
   const unhideAll = useExplorerStore((s) => s.unhideAll);
@@ -56,7 +53,14 @@ export function HardwareExplorerTree() {
     [hiddenIds]
   );
 
-  // Precompute which nodes match search or have matching descendants
+  const hasExpandedSubtree = useMemo(
+    () =>
+      Object.entries(expandedTreeIds).some(
+        ([key, val]) => key !== HARDWARE_ROOT_ID && Boolean(val)
+      ),
+    [expandedTreeIds]
+  );
+
   const searchMatchedSet = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     if (!q) return null;
@@ -88,7 +92,19 @@ export function HardwareExplorerTree() {
     const isSelected = selectedId === nodeId;
     const isHovered = hoveredId === nodeId;
     const isHidden = Boolean(hiddenIds[nodeId]);
-    const isIsolated = isolatedId === nodeId;
+
+    const handleRowClick = () => {
+      if (nodeId === HARDWARE_ROOT_ID) {
+        exitFocusedView();
+        return;
+      }
+      // If clicking an already-selected expandable group, toggle its tree collapse; otherwise select + expand + zoom!
+      if (hasChildren && isSelected && isExpanded) {
+        toggleTreeExpanded(nodeId);
+        return;
+      }
+      selectComponent(nodeId, { focusCamera: true, enterInternalIfTray: true });
+    };
 
     return (
       <div key={nodeId}>
@@ -113,6 +129,7 @@ export function HardwareExplorerTree() {
                   toggleTreeExpanded(nodeId);
                 }}
                 className="flex h-4 w-4 shrink-0 items-center justify-center text-[#92969E] hover:text-[#F5F5F7]"
+                aria-label={isExpanded ? 'Collapse' : 'Expand'}
               >
                 {isExpanded ? (
                   <ChevronDown className="h-3 w-3" />
@@ -126,7 +143,7 @@ export function HardwareExplorerTree() {
 
             <button
               type="button"
-              onClick={() => selectComponent(nodeId, { focusCamera: true })}
+              onClick={handleRowClick}
               className="flex min-w-0 flex-1 items-center gap-1.5 truncate text-left"
             >
               <span
@@ -144,44 +161,22 @@ export function HardwareExplorerTree() {
             </button>
           </div>
 
-          {/* Row Hover / Active CAD Actions: Isolate & Visibility */}
           {nodeId !== HARDWARE_ROOT_ID && (
-            <div
-              className={`ml-1 flex shrink-0 items-center gap-0.5 ${
-                isIsolated || isHidden ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                toggleHidden(nodeId);
+              }}
+              className={`ml-1 flex h-5 w-5 shrink-0 items-center justify-center rounded-[2px] transition ${
+                isHidden
+                  ? 'text-[#F05252] opacity-100'
+                  : 'text-[#92969E] opacity-0 group-hover:opacity-100 hover:bg-[#242830] hover:text-[#F5F5F7]'
               }`}
+              title={isHidden ? 'Show component' : 'Hide component'}
             >
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  toggleIsolate(nodeId);
-                }}
-                className={`flex h-5 w-5 items-center justify-center rounded-[2px] transition ${
-                  isIsolated
-                    ? 'bg-[#76B900]/20 text-[#76B900]'
-                    : 'text-[#92969E] hover:bg-[#242830] hover:text-[#F5F5F7]'
-                }`}
-                title={isIsolated ? 'Clear isolation' : 'Isolate component'}
-              >
-                <Crosshair className="h-3 w-3" />
-              </button>
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  toggleHidden(nodeId);
-                }}
-                className={`flex h-5 w-5 items-center justify-center rounded-[2px] transition ${
-                  isHidden
-                    ? 'text-[#F05252]'
-                    : 'text-[#92969E] hover:bg-[#242830] hover:text-[#F5F5F7]'
-                }`}
-                title={isHidden ? 'Show component' : 'Hide component'}
-              >
-                {isHidden ? <EyeOff className="h-3 w-3" /> : <Eye className="h-3 w-3" />}
-              </button>
-            </div>
+              {isHidden ? <EyeOff className="h-3 w-3" /> : <Eye className="h-3 w-3" />}
+            </button>
           )}
         </div>
 
@@ -194,38 +189,23 @@ export function HardwareExplorerTree() {
 
   return (
     <aside className="flex h-full flex-col border-r border-[#282B30] bg-[#101114] select-none">
-      {/* Header */}
+      {/* Clean Header */}
       <div className="flex items-center justify-between border-b border-[#282B30] px-3 py-2.5">
-        <div>
-          <h2 className="text-[11px] font-semibold uppercase tracking-[0.12em] text-[#F5F5F7]">
-            Hardware Explorer
-          </h2>
-          <p className="font-mono text-[9.5px] text-[#92969E]">
-            GB200 NVL72 Assembly Tree
-          </p>
-        </div>
-
-        <div className="flex items-center gap-1">
-          <button
-            type="button"
-            onClick={expandAllTree}
-            className="flex h-6 w-6 items-center justify-center rounded-[3px] border border-[#282B30] text-[#92969E] hover:border-[#4b515c] hover:text-[#F5F5F7]"
-            title="Expand all assemblies"
-          >
-            <ChevronsUpDown className="h-3 w-3" />
-          </button>
+        <h2 className="text-[11px] font-semibold uppercase tracking-[0.12em] text-[#F5F5F7]">
+          Rack Components
+        </h2>
+        {hasExpandedSubtree && (
           <button
             type="button"
             onClick={collapseAllTree}
-            className="flex h-6 w-6 items-center justify-center rounded-[3px] border border-[#282B30] text-[#92969E] hover:border-[#4b515c] hover:text-[#F5F5F7]"
-            title="Collapse all assemblies"
+            className="font-mono text-[10px] text-[#92969E] transition hover:text-[#F5F5F7]"
           >
-            <ChevronsDownUp className="h-3 w-3" />
+            Collapse
           </button>
-        </div>
+        )}
       </div>
 
-      {/* Search & Status Filters */}
+      {/* Search */}
       <div className="border-b border-[#282B30] p-2">
         <div className="relative">
           <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-[#92969E]" />
@@ -233,7 +213,7 @@ export function HardwareExplorerTree() {
             type="text"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Filter GPUs, trays, switches, cooling..."
+            placeholder="Find GPU, switch, power, cooling..."
             className="h-7 w-full rounded-[3px] border border-[#282B30] bg-[#08090B] pr-7 pl-8 text-[11px] text-[#F5F5F7] placeholder-[#686d76] outline-none focus:border-[#76B900]"
           />
           {searchQuery && (
@@ -263,7 +243,7 @@ export function HardwareExplorerTree() {
               <button
                 type="button"
                 onClick={unhideAll}
-                className="flex items-center gap-1 rounded-[2px] border border-[#282B30] bg-[#15171A] px-1.5 py-0.5 font-mono text-[9.5px] text-[#92969E] hover:text-[#F5F5F7]"
+                className="rounded-[2px] border border-[#282B30] bg-[#15171A] px-1.5 py-0.5 font-mono text-[9.5px] text-[#92969E] hover:text-[#F5F5F7]"
               >
                 Show {hiddenCount} Hidden
               </button>

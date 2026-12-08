@@ -1,4 +1,5 @@
 import { Html } from '@react-three/drei';
+import { HARDWARE_NODES } from '../../data/hardware/gb200HardwareModel';
 import { useExplorerStore } from '../../store/useExplorerStore';
 
 interface LabelDef {
@@ -23,19 +24,21 @@ const RACK_LABELS: LabelDef[] = [
 export function ViewportLabels3D() {
   const showLabels = useExplorerStore((s) => s.showLabels);
   const selectedId = useExplorerStore((s) => s.selectedId);
-  const focusedComputeTrayId = useExplorerStore((s) => s.focusedComputeTrayId);
+  const focusedModuleId = useExplorerStore((s) => s.focusedModuleId);
   const selectComponent = useExplorerStore((s) => s.selectComponent);
 
   if (!showLabels) return null;
 
-  if (focusedComputeTrayId) {
-    const num = focusedComputeTrayId.replace('compute-tray-', '');
+  if (focusedModuleId && focusedModuleId.startsWith('compute-tray-')) {
+    const tray = HARDWARE_NODES[focusedModuleId];
+    const baseY = tray?.position.y ?? 0.6;
+    const num = focusedModuleId.replace('compute-tray-', '');
     const trayLabels: LabelDef[] = [
-      { id: `ct-${num}-superchip-a`, label: 'GB200 Superchip A', sub: '1 Grace + 2 Blackwell', pos: [-0.14, 0.14, 0.60], accent: '#76B900' },
-      { id: `ct-${num}-superchip-b`, label: 'GB200 Superchip B', sub: '1 Grace + 2 Blackwell', pos: [0.14, 0.14, 0.60], accent: '#76B900' },
-      { id: `ct-${num}-cold-plates`, label: 'Copper Cold Plates', sub: 'Direct-to-Chip DLC', pos: [0, 0.22, 0.56], accent: '#3182F6' },
-      { id: `ct-${num}-cx7`, label: '4× ConnectX-7 NICs', sub: '400 Gb/s Scale-Out', pos: [-0.12, 0.10, 1.02], accent: '#00D9FF' },
-      { id: `ct-${num}-bf3`, label: '2× BlueField-3 DPUs', sub: 'Storage & Offload', pos: [0.16, 0.10, 1.02], accent: '#00D9FF' },
+      { id: `ct-${num}-superchip-a`, label: 'GB200 Superchip A', sub: '1 Grace + 2 Blackwell', pos: [-0.14, baseY + 0.14, 0.60], accent: '#76B900' },
+      { id: `ct-${num}-superchip-b`, label: 'GB200 Superchip B', sub: '1 Grace + 2 Blackwell', pos: [0.14, baseY + 0.14, 0.60], accent: '#76B900' },
+      { id: `ct-${num}-cold-plates`, label: 'Copper Cold Plates', sub: 'Direct-to-Chip DLC', pos: [0, baseY + 0.22, 0.56], accent: '#3182F6' },
+      { id: `ct-${num}-cx7`, label: '4× ConnectX-7 NICs', sub: '400 Gb/s Scale-Out', pos: [-0.12, baseY + 0.10, 1.02], accent: '#00D9FF' },
+      { id: `ct-${num}-bf3`, label: '2× BlueField-3 DPUs', sub: 'Storage & Offload', pos: [0.16, baseY + 0.10, 1.02], accent: '#00D9FF' },
     ];
     return (
       <group>
@@ -43,7 +46,38 @@ export function ViewportLabels3D() {
           <Html key={item.id} position={item.pos} center distanceFactor={2.6} zIndexRange={[10, 0]}>
             <button
               type="button"
-              onClick={() => selectComponent(item.id, { enterInternalIfTray: true })}
+              onClick={() => selectComponent(item.id, { focusCamera: true, enterInternalIfTray: true })}
+              className="pointer-events-auto group flex items-center gap-1.5 rounded border border-[#282B30] bg-[#08090B]/90 px-2 py-1 text-left backdrop-blur-sm transition hover:border-[#76B900]"
+            >
+              <span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: item.accent }} />
+              <div className="leading-tight whitespace-nowrap">
+                <div className="text-[10px] font-medium text-[#F5F5F7]">{item.label}</div>
+                <div className="font-mono text-[9px] text-[#92969E]">{item.sub}</div>
+              </div>
+            </button>
+          </Html>
+        ))}
+      </group>
+    );
+  }
+
+  if (focusedModuleId && focusedModuleId.startsWith('switch-tray-')) {
+    const tray = HARDWARE_NODES[focusedModuleId];
+    const baseY = tray?.position.y ?? 1.0;
+    const num = focusedModuleId.replace('switch-tray-', '');
+    const switchLabels: LabelDef[] = [
+      { id: `st-${num}-nvswitch-a`, label: 'NVSwitch5 ASIC A', sub: '7.2 TB/s Non-Blocking', pos: [-0.12, baseY + 0.14, 0.62], accent: '#76B900' },
+      { id: `st-${num}-nvswitch-b`, label: 'NVSwitch5 ASIC B', sub: '7.2 TB/s Non-Blocking', pos: [0.12, baseY + 0.14, 0.62], accent: '#76B900' },
+      { id: `st-${num}-cooling`, label: 'Copper Cold Plates', sub: 'Direct-to-Chip DLC', pos: [0, baseY + 0.21, 0.56], accent: '#3182F6' },
+      { id: `st-${num}-mgmt`, label: 'NVOS Mgmt Controller', sub: 'Out-of-Band Telemetry', pos: [-0.16, baseY + 0.10, 0.95], accent: '#A78BFA' },
+    ];
+    return (
+      <group>
+        {switchLabels.map((item) => (
+          <Html key={item.id} position={item.pos} center distanceFactor={2.6} zIndexRange={[10, 0]}>
+            <button
+              type="button"
+              onClick={() => selectComponent(item.id, { focusCamera: true, enterInternalIfTray: true })}
               className="pointer-events-auto group flex items-center gap-1.5 rounded border border-[#282B30] bg-[#08090B]/90 px-2 py-1 text-left backdrop-blur-sm transition hover:border-[#76B900]"
             >
               <span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: item.accent }} />

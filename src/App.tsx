@@ -7,20 +7,8 @@ import { ViewportCanvas } from './components/three/ViewportCanvas';
 import { ViewportHudControls } from './components/controls/ViewportHudControls';
 import { TopologyGraph } from './components/topology/TopologyGraph';
 import { useExplorerStore } from './store/useExplorerStore';
-import type { AppMode } from './types/hardware';
-
-const MOBILE_MODES: { id: AppMode; label: string }[] = [
-  { id: 'overview', label: 'Overview' },
-  { id: 'hardware', label: 'Hardware' },
-  { id: 'exploded', label: 'Exploded' },
-  { id: 'topology', label: 'Topology' },
-  { id: 'cooling', label: 'Cooling' },
-  { id: 'power', label: 'Power' },
-];
 
 export default function App() {
-  const appMode = useExplorerStore((s) => s.appMode);
-  const setAppMode = useExplorerStore((s) => s.setAppMode);
   const workspaceLayout = useExplorerStore((s) => s.workspaceLayout);
   const leftSidebarOpen = useExplorerStore((s) => s.leftSidebarOpen);
   const rightSidebarOpen = useExplorerStore((s) => s.rightSidebarOpen);
@@ -30,11 +18,10 @@ export default function App() {
   const setRightSidebarWidth = useExplorerStore((s) => s.setRightSidebarWidth);
   const setLeftSidebarOpen = useExplorerStore((s) => s.setLeftSidebarOpen);
   const setRightSidebarOpen = useExplorerStore((s) => s.setRightSidebarOpen);
-  const focusedComputeTrayId = useExplorerStore((s) => s.focusedComputeTrayId);
+  const focusedModuleId = useExplorerStore((s) => s.focusedModuleId);
   const isolatedId = useExplorerStore((s) => s.isolatedId);
-  const exitComputeTrayView = useExplorerStore((s) => s.exitComputeTrayView);
+  const exitFocusedView = useExplorerStore((s) => s.exitFocusedView);
   const toggleIsolate = useExplorerStore((s) => s.toggleIsolate);
-  const requestCameraPreset = useExplorerStore((s) => s.requestCameraPreset);
 
   const [splitRatio, setSplitRatio] = useState(0.52);
   const centerRef = useRef<HTMLDivElement>(null);
@@ -47,22 +34,26 @@ export default function App() {
     }
   }, [setLeftSidebarOpen, setRightSidebarOpen]);
 
-  // Engineering workstation keyboard shortcuts
+  // Keyboard shortcuts: Escape returns to rack view, R resets camera
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement || e.target instanceof HTMLSelectElement) {
+      if (
+        e.target instanceof HTMLInputElement ||
+        e.target instanceof HTMLTextAreaElement ||
+        e.target instanceof HTMLSelectElement
+      ) {
         return;
       }
       if (e.key === 'Escape') {
-        if (focusedComputeTrayId) exitComputeTrayView();
+        if (focusedModuleId) exitFocusedView();
         else if (isolatedId) toggleIsolate(isolatedId);
       } else if (e.key.toLowerCase() === 'r') {
-        requestCameraPreset('isometric');
+        exitFocusedView();
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [focusedComputeTrayId, isolatedId, exitComputeTrayView, toggleIsolate, requestCameraPreset]);
+  }, [focusedModuleId, isolatedId, exitFocusedView, toggleIsolate]);
 
   // Draggable sidebar resizers
   const startLeftResize = useCallback(
@@ -118,27 +109,9 @@ export default function App() {
     <div className="flex h-screen w-screen flex-col overflow-hidden bg-[#08090B] text-[#F5F5F7]">
       <TopNavBar />
 
-      {/* Mobile Compact Mode Strip */}
-      <div className="flex items-center gap-1 overflow-x-auto border-b border-[#282B30] bg-[#0d0e11] px-2 py-1.5 md:hidden">
-        {MOBILE_MODES.map((m) => (
-          <button
-            key={m.id}
-            type="button"
-            onClick={() => setAppMode(m.id)}
-            className={`shrink-0 rounded-[3px] border px-2.5 py-1 text-[11px] ${
-              appMode === m.id
-                ? 'border-[#76B900] bg-[#15171A] text-[#F5F5F7]'
-                : 'border-[#282B30] text-[#92969E]'
-            }`}
-          >
-            {m.label}
-          </button>
-        ))}
-      </div>
-
       {/* Main 3-Pane Workstation Body */}
       <main className="relative flex min-h-0 flex-1 overflow-hidden">
-        {/* Left Sidebar — Hardware Explorer */}
+        {/* Left Sidebar — Rack Components */}
         {leftSidebarOpen && (
           <div
             style={{ width: leftSidebarWidth }}
@@ -150,12 +123,12 @@ export default function App() {
             <div
               onMouseDown={startLeftResize}
               className="hidden w-1 cursor-col-resize bg-transparent transition hover:bg-[#76B900]/60 lg:block"
-              title="Drag to resize Hardware Explorer"
+              title="Drag to resize Components Panel"
             />
           </div>
         )}
 
-        {/* Center — 3D Viewport / Split Screen / Topology Graph */}
+        {/* Center — 3D Viewport / Split Screen / Architecture Graph */}
         <div ref={centerRef} className="relative flex min-w-0 flex-1 overflow-hidden">
           {workspaceLayout === 'viewport' && (
             <div className="relative h-full w-full">
@@ -195,7 +168,7 @@ export default function App() {
           )}
         </div>
 
-        {/* Right Sidebar — Component Inspector */}
+        {/* Right Sidebar — Specs & Inspector */}
         {rightSidebarOpen && (
           <div
             style={{ width: rightSidebarWidth }}
@@ -204,7 +177,7 @@ export default function App() {
             <div
               onMouseDown={startRightResize}
               className="hidden w-1 cursor-col-resize bg-transparent transition hover:bg-[#76B900]/60 lg:block"
-              title="Drag to resize Component Inspector"
+              title="Drag to resize Specs Panel"
             />
             <div className="h-full flex-1 overflow-hidden">
               <ComponentInspector />

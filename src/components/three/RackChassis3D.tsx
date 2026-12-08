@@ -13,6 +13,7 @@ export function RackChassis3D() {
   const transparentChassis = useExplorerStore((s) => s.transparentChassis);
   const xrayMode = useExplorerStore((s) => s.xrayMode);
   const rackExplode = useExplorerStore((s) => s.subExplodeFactors.rack);
+  const focusedModuleId = useExplorerStore((s) => s.focusedModuleId);
   const selectComponent = useExplorerStore((s) => s.selectComponent);
   const setHoveredId = useExplorerStore((s) => s.setHoveredId);
 
@@ -26,14 +27,16 @@ export function RackChassis3D() {
   const isSelected = selectedId === 'rack-chassis';
   const isHovered = hoveredId === 'rack-chassis';
   const isHidden = Boolean(hiddenIds['rack-chassis']);
+  const isFocused = focusedModuleId === 'rack-chassis';
   const isDimmed =
-    isolatedId !== null && isolatedId !== 'rack-chassis' && isolatedId !== 'rack-root';
+    (focusedModuleId !== null && focusedModuleId !== 'rack-chassis') ||
+    (isolatedId !== null && isolatedId !== 'rack-chassis' && isolatedId !== 'rack-root');
 
-  // Outer panels separate smoothly during 0% -> 35% of rack explosion
+  // Outer panels separate smoothly during 0% -> 35% of rack explosion OR when Rack Chassis is clicked
   useFrame((_, delta) => {
     const dt = Math.min(delta, 0.05);
     const panelProgress = THREE.MathUtils.clamp(rackExplode / 0.35, 0, 1);
-    const ease = 1 - Math.pow(1 - panelProgress, 3);
+    const ease = Math.max(1 - Math.pow(1 - panelProgress, 3), isFocused ? 0.55 : 0);
 
     const targetSideOffset = ease * 0.52;
     const targetTopOffset = ease * 0.24;
@@ -83,7 +86,7 @@ export function RackChassis3D() {
 
   const handleClick = (e: { stopPropagation: () => void }) => {
     e.stopPropagation();
-    selectComponent('rack-chassis');
+    selectComponent('rack-chassis', { focusCamera: true });
   };
 
   return (

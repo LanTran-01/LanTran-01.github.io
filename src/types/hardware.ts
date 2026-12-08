@@ -59,7 +59,10 @@ export type ExplodeTarget =
   | 'switch-tray'
   | 'superchip'
   | 'power-shelf'
+  | 'mgmt-switch'
   | 'cooling';
+
+export type CameraFocusMode = 'preset' | 'component';
 
 export type SimulationId =
   | 'none'

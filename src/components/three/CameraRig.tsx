@@ -3,7 +3,12 @@ import { useFrame, useThree } from '@react-three/fiber';
 import { OrbitControls } from '@react-three/drei';
 import type { OrbitControls as OrbitControlsImpl } from 'three-stdlib';
 import * as THREE from 'three';
-import { HARDWARE_NODES } from '../../data/hardware/gb200HardwareModel';
+import {
+  HARDWARE_NODES,
+  resolveOwningComputeTrayId,
+  resolveOwningSwitchTrayId,
+  uToY,
+} from '../../data/hardware/gb200HardwareModel';
 import { useExplorerStore } from '../../store/useExplorerStore';
 import type { CameraPreset } from '../../types/hardware';
 
@@ -17,14 +22,170 @@ const PRESET_POSITIONS: Record<CameraPreset, { pos: [number, number, number]; ta
   'tray-internal': { pos: [0.56, 1.48, 1.46], target: [0, 0.9, 0.66] },
 };
 
+function computeComponentCameraView(
+  selectedId: string,
+  focusedModuleId: string | null
+): { pos: [number, number, number]; target: [number, number, number] } {
+  const node = HARDWARE_NODES[selectedId];
+  if (!node || selectedId === 'rack-root' || selectedId === 'rack-chassis') {
+    return PRESET_POSITIONS.isometric;
+  }
+
+  // 1. Compute Tray or its internal subcomponent
+  const owningComputeTray = resolveOwningComputeTrayId(selectedId);
+  if (owningComputeTray && HARDWARE_NODES[owningComputeTray]) {
+    const tray = HARDWARE_NODES[owningComputeTray];
+    const baseY = tray.position.y;
+    const trayZ = focusedModuleId === owningComputeTray ? 0.66 : 0.04;
+
+    if (selectedId === owningComputeTray) {
+      return {
+        target: [0, baseY + 0.01, trayZ],
+        pos: [0.50, baseY + 0.54, trayZ + 0.84],
+      };
+    }
+
+    const tx = node.position.x;
+    const tz = trayZ + node.position.z;
+    return {
+      target: [tx, baseY + 0.01, tz],
+      pos: [
+        tx + (tx >= 0 ? 0.24 : -0.24),
+        baseY + 0.36,
+        Math.max(tz + 0.42, 0.76),
+      ],
+    };
+  }
+
+  // 2. NVLink Switch Tray or its internal subcomponent
+  const owningSwitchTray = resolveOwningSwitchTrayId(selectedId);
+  if (owningSwitchTray && HARDWARE_NODES[owningSwitchTray]) {
+    const tray = HARDWARE_NODES[owningSwitchTray];
+    const baseY = tray.position.y;
+    const trayZ = focusedModuleId === owningSwitchTray ? 0.66 : 0.04;
+
+    if (selectedId === owningSwitchTray) {
+      return {
+        target: [0, baseY + 0.01, trayZ],
+        pos: [0.50, baseY + 0.52, trayZ + 0.82],
+      };
+    }
+
+    const tx = node.position.x;
+    const tz = trayZ + node.position.z;
+    return {
+      target: [tx, baseY + 0.01, tz],
+      pos: [
+        tx + (tx >= 0 ? 0.26 : -0.26),
+        baseY + 0.36,
+        Math.max(tz + 0.42, 0.76),
+      ],
+    };
+  }
+
+  // 3. Individual Power Shelf
+  if (selectedId.startsWith('power-shelf-')) {
+    const baseY = node.position.y;
+    const shelfZ = focusedModuleId === selectedId ? 0.56 : 0.04;
+    return {
+      target: [0, baseY + 0.01, shelfZ + 0.02],
+      pos: [0.58, Math.max(0.66, baseY + 0.54), shelfZ + 1.06],
+    };
+  }
+
+  // 4. Power Supply Units aggregate
+  if (selectedId === 'power-supply-units') {
+    const y = uToY(4.5);
+    return {
+      target: [0, y, 0.58],
+      pos: [0.82, y + 0.48, 1.72],
+    };
+  }
+
+  // 5. Individual Management Switch
+  if (selectedId.startsWith('mgmt-switch-')) {
+    const baseY = node.position.y;
+    const swZ = focusedModuleId === selectedId ? 0.54 : 0.04;
+    return {
+      target: [0, baseY + 0.01, swZ],
+      pos: [0.52, baseY + 0.44, swZ + 0.92],
+    };
+  }
+
+  // 6. Rear Infrastructure Modules (orbit cleanly to rear with full vertical framing)
+  if (selectedId === 'nvlink-backplane') {
+    return {
+      target: [0, 1.04, -0.80],
+      pos: [1.55, 1.30, -3.15],
+    };
+  }
+  if (selectedId === 'cable-cartridges') {
+    return {
+      target: [0, 1.04, -0.92],
+      pos: [1.55, 1.30, -3.35],
+    };
+  }
+  if (selectedId === 'dc-busbar') {
+    return {
+      target: [-0.42, 1.02, -0.62],
+      pos: [-1.75, 1.30, -2.85],
+    };
+  }
+  if (selectedId === 'cooling-manifolds') {
+    return {
+      target: [0.42, 1.08, -0.58],
+      pos: [1.75, 1.32, -2.95],
+    };
+  }
+
+  // 7. Rack Section Groups
+  if (selectedId === 'group-compute-trays') {
+    return {
+      target: [0, 1.05, 0.14],
+      pos: [1.85, 1.28, 2.35],
+    };
+  }
+  if (selectedId === 'group-switch-trays') {
+    const y = uToY(21);
+    return {
+      target: [0, y, 0.18],
+      pos: [1.45, y + 0.24, 1.85],
+    };
+  }
+  if (selectedId === 'group-power-shelves') {
+    return {
+      target: [0, 1.0, 0.14],
+      pos: [2.05, 1.22, 2.55],
+    };
+  }
+  if (selectedId === 'group-mgmt-switches') {
+    const y = (uToY(42) + uToY(43)) / 2;
+    return {
+      target: [0, y, 0.14],
+      pos: [1.05, y + 0.22, 1.48],
+    };
+  }
+
+  // 8. Generic fallback from hardware node metadata
+  return {
+    target: [node.position.x, node.position.y, node.position.z],
+    pos: [
+      node.position.x + node.cameraFocusOffset.x,
+      node.position.y + node.cameraFocusOffset.y,
+      node.position.z + node.cameraFocusOffset.z,
+    ],
+  };
+}
+
 export function CameraRig() {
   const controlsRef = useRef<OrbitControlsImpl>(null);
   const { camera } = useThree();
 
   const cameraPreset = useExplorerStore((s) => s.cameraPreset);
+  const cameraFocusMode = useExplorerStore((s) => s.cameraFocusMode);
   const cameraRequestNonce = useExplorerStore((s) => s.cameraRequestNonce);
   const selectedId = useExplorerStore((s) => s.selectedId);
-  const focusedComputeTrayId = useExplorerStore((s) => s.focusedComputeTrayId);
+  const focusedModuleId = useExplorerStore((s) => s.focusedModuleId);
   const autoRotate = useExplorerStore((s) => s.autoRotate);
   const introCompleted = useExplorerStore((s) => s.introCompleted);
   const introSkipped = useExplorerStore((s) => s.introSkipped);
@@ -50,7 +211,6 @@ export function CameraRig() {
       camera.position.set(3.15, 1.82, 3.55);
       completeIntro();
     } else {
-      // Start intro from dramatic front-low angle before swinging to three-quarter isometric
       camera.position.set(-1.1, 1.4, 4.4);
     }
   }, [camera, completeIntro]);
@@ -59,27 +219,28 @@ export function CameraRig() {
   useEffect(() => {
     if (cameraRequestNonce === 0) return;
 
-    if (focusedComputeTrayId && HARDWARE_NODES[focusedComputeTrayId]) {
-      const tray = HARDWARE_NODES[focusedComputeTrayId];
-      desiredTarget.current.set(0, tray.position.y + 0.02, 0.66);
-      desiredPos.current.set(0.54, tray.position.y + 0.56, 1.46);
-      isTransitioning.current = true;
-      return;
+    // Interrupt intro cleanly if user clicks a component or preset early
+    if (!introCompleted) {
+      completeIntro();
     }
 
-    const preset = PRESET_POSITIONS[cameraPreset] ?? PRESET_POSITIONS.isometric;
-    desiredPos.current.set(...preset.pos);
-    desiredTarget.current.set(...preset.target);
+    const view =
+      cameraFocusMode === 'component'
+        ? computeComponentCameraView(selectedId, focusedModuleId)
+        : PRESET_POSITIONS[cameraPreset] ?? PRESET_POSITIONS.isometric;
+
+    desiredPos.current.set(...view.pos);
+    desiredTarget.current.set(...view.target);
     isTransitioning.current = true;
-  }, [cameraPreset, cameraRequestNonce, focusedComputeTrayId, selectedId]);
+  }, [cameraRequestNonce, cameraFocusMode, cameraPreset, selectedId, focusedModuleId, introCompleted, completeIntro]);
 
   useFrame((_, delta) => {
     const dt = Math.min(delta, 0.05);
 
-    // 1. Short non-blocking cinematic intro swing into 3/4 isometric view (~2.6s)
+    // 1. Short non-blocking cinematic intro swing into 3/4 isometric view (~2.2s)
     if (!introCompleted && !introSkipped) {
       introTimeRef.current += dt;
-      const t = Math.min(1, introTimeRef.current / 2.6);
+      const t = Math.min(1, introTimeRef.current / 2.2);
       const ease = 1 - Math.pow(1 - t, 3);
       camera.position.lerpVectors(
         new THREE.Vector3(-1.1, 1.4, 4.4),
@@ -152,9 +313,9 @@ export function CameraRig() {
       dampingFactor={0.06}
       autoRotate={autoRotate && introCompleted}
       autoRotateSpeed={0.9}
-      minDistance={0.38}
+      minDistance={0.35}
       maxDistance={7.5}
-      maxPolarAngle={Math.PI * 0.52}
+      maxPolarAngle={Math.PI * 0.56}
       onStart={() => {
         isTransitioning.current = false;
         if (!introCompleted) completeIntro();

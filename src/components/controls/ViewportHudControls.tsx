@@ -1,30 +1,18 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
+  Activity,
+  ArrowLeft,
   ChevronDown,
   ChevronRight,
-  ChevronUp,
   Eye,
-  Layers,
-  Network,
   Pause,
   Play,
   RotateCcw,
-  RotateCw,
-  ScanEye,
-  Tag,
-  X,
+  SlidersHorizontal,
 } from 'lucide-react';
-import {
-  CONNECTION_COLORS,
-  CONNECTION_LABELS,
-} from '../../data/connections/topologyData';
-import {
-  getAncestorPath,
-  resolveOwningComputeTrayId,
-} from '../../data/hardware/gb200HardwareModel';
+import { getAncestorPath } from '../../data/hardware/gb200HardwareModel';
 import { useExplorerStore } from '../../store/useExplorerStore';
-import type { CameraPreset, ConnectionType, ExplodeTarget } from '../../types/hardware';
-import { SimulationControlBar } from '../simulation/SimulationControlBar';
+import type { CameraPreset, SimulationId } from '../../types/hardware';
 
 const CAMERA_BUTTONS: { id: CameraPreset; label: string }[] = [
   { id: 'isometric', label: 'ISO' },
@@ -35,31 +23,21 @@ const CAMERA_BUTTONS: { id: CameraPreset; label: string }[] = [
   { id: 'top', label: 'Top' },
 ];
 
-const OVERLAY_KEYS: ConnectionType[] = [
-  'nvlink',
-  'nvlink-c2c',
-  'pcie',
-  'network',
-  'power',
-  'coolant-supply',
-  'coolant-return',
-  'management',
-];
-
-const EXPLODE_TARGETS: { id: ExplodeTarget; label: string }[] = [
-  { id: 'rack', label: 'Entire Rack' },
-  { id: 'compute-tray', label: 'Compute Tray' },
-  { id: 'switch-tray', label: 'Switch Tray' },
-  { id: 'superchip', label: 'GB200 Superchip' },
-  { id: 'power-shelf', label: 'Power Shelf' },
-  { id: 'cooling', label: 'Cooling Assembly' },
+const FLOW_PRESETS: { id: SimulationId; label: string; color: string; hint: string }[] = [
+  { id: 'none', label: 'Off', color: '#686d76', hint: 'Clean hardware view' },
+  { id: 'nvlink-fabric', label: 'NVLink Fabric', color: '#76B900', hint: '72 GPUs ↔ 18 NVSwitches (130 TB/s)' },
+  { id: 'cpu-to-gpu', label: 'CPU–GPU C2C', color: '#00D9FF', hint: 'Grace ↔ Blackwell coherent link' },
+  { id: 'external-network', label: 'External Network', color: '#00D9FF', hint: 'ConnectX-7 & BlueField-3 400Gb/s' },
+  { id: 'power-distribution', label: '50V DC Power', color: '#FFB020', hint: 'Power Shelves → Vertical Busbar' },
+  { id: 'coolant-circulation', label: 'Liquid Cooling', color: '#3182F6', hint: 'Supply (Blue) & Return (Red) loop' },
 ];
 
 export function ViewportHudControls() {
-  const [overlaysOpen, setOverlaysOpen] = useState(false);
+  const [openMenu, setOpenMenu] = useState<'none' | 'flows' | 'view'>('none');
+  const menuRef = useRef<HTMLDivElement>(null);
 
   const selectedId = useExplorerStore((s) => s.selectedId);
-  const focusedComputeTrayId = useExplorerStore((s) => s.focusedComputeTrayId);
+  const focusedModuleId = useExplorerStore((s) => s.focusedModuleId);
   const trayCoverRemoved = useExplorerStore((s) => s.trayCoverRemoved);
   const cameraPreset = useExplorerStore((s) => s.cameraPreset);
   const autoRotate = useExplorerStore((s) => s.autoRotate);
@@ -67,13 +45,12 @@ export function ViewportHudControls() {
   const transparentChassis = useExplorerStore((s) => s.transparentChassis);
   const xrayMode = useExplorerStore((s) => s.xrayMode);
   const explodeFactor = useExplorerStore((s) => s.explodeFactor);
-  const explodeTarget = useExplorerStore((s) => s.explodeTarget);
   const isPlayingAssemblyAnim = useExplorerStore((s) => s.isPlayingAssemblyAnim);
+  const activeSimulation = useExplorerStore((s) => s.activeSimulation);
   const activeOverlays = useExplorerStore((s) => s.activeOverlays);
-  const expandNvlinkBundles = useExplorerStore((s) => s.expandNvlinkBundles);
 
   const selectComponent = useExplorerStore((s) => s.selectComponent);
-  const exitComputeTrayView = useExplorerStore((s) => s.exitComputeTrayView);
+  const exitFocusedView = useExplorerStore((s) => s.exitFocusedView);
   const setTrayCoverRemoved = useExplorerStore((s) => s.setTrayCoverRemoved);
   const requestCameraPreset = useExplorerStore((s) => s.requestCameraPreset);
   const setAutoRotate = useExplorerStore((s) => s.setAutoRotate);
@@ -81,290 +58,266 @@ export function ViewportHudControls() {
   const setTransparentChassis = useExplorerStore((s) => s.setTransparentChassis);
   const setXrayMode = useExplorerStore((s) => s.setXrayMode);
   const setExplodeFactor = useExplorerStore((s) => s.setExplodeFactor);
-  const setExplodeTarget = useExplorerStore((s) => s.setExplodeTarget);
   const toggleExplodedAssembly = useExplorerStore((s) => s.toggleExplodedAssembly);
   const setPlayingAssemblyAnim = useExplorerStore((s) => s.setPlayingAssemblyAnim);
-  const toggleOverlay = useExplorerStore((s) => s.toggleOverlay);
+  const setActiveSimulation = useExplorerStore((s) => s.setActiveSimulation);
   const clearAllOverlays = useExplorerStore((s) => s.clearAllOverlays);
-  const setExpandNvlinkBundles = useExplorerStore((s) => s.setExpandNvlinkBundles);
+
+  // Close popovers when clicking outside
+  useEffect(() => {
+    if (openMenu === 'none') return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
+        setOpenMenu('none');
+      }
+    };
+    window.addEventListener('mousedown', onPointerDown);
+    return () => window.removeEventListener('mousedown', onPointerDown);
+  }, [openMenu]);
 
   const breadcrumbs = getAncestorPath(selectedId);
-  const activeOverlayCount = Object.values(activeOverlays).filter(Boolean).length;
   const explodePct = Math.round(explodeFactor * 100);
+  const hasActiveFlow =
+    activeSimulation !== 'none' || Object.values(activeOverlays).some(Boolean);
+  const activeFlowMeta = FLOW_PRESETS.find((f) => f.id === activeSimulation);
+
+  const hasCoverToggle =
+    focusedModuleId !== null &&
+    (focusedModuleId.startsWith('compute-tray-') ||
+      focusedModuleId.startsWith('switch-tray-') ||
+      focusedModuleId.startsWith('power-shelf-') ||
+      focusedModuleId.startsWith('mgmt-switch-'));
 
   return (
     <div className="pointer-events-none absolute inset-0 z-20 flex flex-col justify-between p-3">
-      {/* Top Row: Breadcrumb Navigation (Left) & Camera / Display Toolbar (Right) */}
-      <div className="flex flex-wrap items-start justify-between gap-2">
-        {/* Breadcrumb Bar */}
-        <div className="pointer-events-auto flex max-w-full flex-wrap items-center gap-1 rounded-[4px] border border-[#282B30] bg-[#101114]/90 px-2.5 py-1.5 backdrop-blur-md">
-          {breadcrumbs.map((crumb, idx) => {
-            const isLast = idx === breadcrumbs.length - 1;
-            return (
-              <div key={crumb.id} className="flex items-center gap-1">
-                {idx > 0 && <ChevronRight className="h-3 w-3 text-[#636873]" />}
+      {/* Top Row: Context Breadcrumb / Back Action (Left) & Minimal 3-Button Toolbar (Right) */}
+      <div className="flex items-start justify-between gap-2">
+        {/* Left: Back to Rack + Breadcrumb OR gentle onboarding hint */}
+        <div className="pointer-events-auto flex min-w-0 flex-1 items-center gap-1.5">
+          {selectedId !== 'rack-root' ? (
+            <>
+              <button
+                type="button"
+                onClick={exitFocusedView}
+                className="flex h-7 shrink-0 items-center gap-1.5 rounded-[4px] border border-[#76B900]/60 bg-[#101114]/92 px-2.5 text-[11px] font-medium text-[#F5F5F7] backdrop-blur-md transition hover:border-[#76B900] hover:bg-[#15171A]"
+              >
+                <ArrowLeft className="h-3.5 w-3.5 text-[#76B900]" />
+                <span>Back to Rack</span>
+              </button>
+
+              <div className="hidden min-w-0 items-center gap-1 overflow-hidden rounded-[4px] border border-[#282B30] bg-[#101114]/88 px-2.5 py-1 backdrop-blur-md sm:flex">
+                {breadcrumbs.map((crumb, idx) => {
+                  const isLast = idx === breadcrumbs.length - 1;
+                  const label = crumb.id === 'rack-root' ? 'Rack' : crumb.shortName;
+                  return (
+                    <div key={crumb.id} className="flex min-w-0 items-center gap-1">
+                      {idx > 0 && <ChevronRight className="h-3 w-3 shrink-0 text-[#636873]" />}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (crumb.id === 'rack-root') {
+                            exitFocusedView();
+                          } else {
+                            selectComponent(crumb.id, { focusCamera: true });
+                          }
+                        }}
+                        className={`truncate text-[11px] transition ${
+                          isLast
+                            ? 'font-medium text-[#F5F5F7]'
+                            : 'max-w-[110px] text-[#92969E] hover:text-[#76B900]'
+                        }`}
+                      >
+                        {label}
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+
+              {hasCoverToggle && (
                 <button
                   type="button"
-                  onClick={() => {
-                    if (focusedComputeTrayId && !resolveOwningComputeTrayId(crumb.id)) {
-                      exitComputeTrayView();
-                    }
-                    selectComponent(crumb.id, { focusCamera: true, enterInternalIfTray: false });
-                  }}
-                  className={`text-[11px] transition ${
-                    isLast
-                      ? 'font-medium text-[#F5F5F7]'
-                      : 'text-[#92969E] hover:text-[#76B900]'
-                  }`}
+                  onClick={() => setTrayCoverRemoved(!trayCoverRemoved)}
+                  className="h-7 shrink-0 rounded-[4px] border border-[#282B30] bg-[#101114]/90 px-2 font-mono text-[10px] text-[#92969E] backdrop-blur-md transition hover:border-[#76B900] hover:text-[#F5F5F7]"
                 >
-                  {crumb.shortName}
+                  {trayCoverRemoved ? 'Cover' : 'Hide Cover'}
                 </button>
-              </div>
-            );
-          })}
-
-          {focusedComputeTrayId && (
-            <div className="ml-2 flex items-center gap-1 border-l border-[#282B30] pl-2">
-              <button
-                type="button"
-                onClick={() => setTrayCoverRemoved(!trayCoverRemoved)}
-                className="rounded-[2px] border border-[#282B30] bg-[#15171A] px-1.5 py-0.5 font-mono text-[9.5px] text-[#76B900] hover:border-[#76B900]"
-              >
-                {trayCoverRemoved ? 'Cover: Off' : 'Cover: On'}
-              </button>
-              <button
-                type="button"
-                onClick={exitComputeTrayView}
-                className="flex items-center gap-0.5 rounded-[2px] border border-[#282B30] bg-[#15171A] px-1.5 py-0.5 font-mono text-[9.5px] text-[#92969E] hover:text-[#F5F5F7]"
-              >
-                <X className="h-2.5 w-2.5" />
-                Rack View
-              </button>
+              )}
+            </>
+          ) : (
+            <div className="rounded-[4px] border border-[#282B30]/80 bg-[#101114]/80 px-2.5 py-1 text-[11px] text-[#92969E] backdrop-blur-md">
+              Click any tray or rear module to expand &amp; inspect
             </div>
           )}
         </div>
 
-        {/* Camera Presets & Viewport Render Modes */}
-        <div className="pointer-events-auto flex flex-wrap items-center gap-1.5">
-          <div className="flex items-center rounded-[4px] border border-[#282B30] bg-[#101114]/90 p-0.5 backdrop-blur-md">
-            {CAMERA_BUTTONS.map((btn) => (
-              <button
-                key={btn.id}
-                type="button"
-                onClick={() => requestCameraPreset(btn.id)}
-                className={`h-6 rounded-[2px] px-2 font-mono text-[10px] transition ${
-                  cameraPreset === btn.id
-                    ? 'bg-[#1e232a] text-[#76B900]'
-                    : 'text-[#92969E] hover:text-[#F5F5F7]'
-                }`}
-              >
-                {btn.label}
-              </button>
-            ))}
+        {/* Right: Clean 3-Control Cluster (Flows, View, Reset) */}
+        <div ref={menuRef} className="pointer-events-auto relative flex shrink-0 items-center gap-1.5">
+          {/* 1. Flows Dropdown (merges 3D Overlays + Simulations) */}
+          <div className="relative">
             <button
               type="button"
-              onClick={() => {
-                if (focusedComputeTrayId) exitComputeTrayView();
-                requestCameraPreset('isometric');
-              }}
-              className="ml-0.5 flex h-6 w-6 items-center justify-center rounded-[2px] text-[#92969E] hover:text-[#F5F5F7]"
-              title="Reset camera"
+              onClick={() => setOpenMenu(openMenu === 'flows' ? 'none' : 'flows')}
+              className={`flex h-7 items-center gap-1.5 rounded-[4px] border px-2.5 text-[11px] font-medium backdrop-blur-md transition ${
+                hasActiveFlow
+                  ? 'border-[#76B900]/70 bg-[#15171A]/95 text-[#F5F5F7]'
+                  : 'border-[#282B30] bg-[#101114]/90 text-[#c3c7cf] hover:border-[#4b515c] hover:text-[#F5F5F7]'
+              }`}
             >
-              <RotateCcw className="h-3 w-3" />
+              <Activity
+                className="h-3.5 w-3.5"
+                style={{ color: activeFlowMeta && activeSimulation !== 'none' ? activeFlowMeta.color : '#92969E' }}
+              />
+              <span>
+                {activeFlowMeta && activeSimulation !== 'none' ? activeFlowMeta.label : 'Flows'}
+              </span>
+              <ChevronDown className="h-3 w-3 text-[#92969E]" />
             </button>
+
+            {openMenu === 'flows' && (
+              <div className="absolute top-9 right-0 z-30 w-60 rounded-[4px] border border-[#282B30] bg-[#101114]/96 p-1.5 shadow-xl backdrop-blur-md">
+                <div className="px-2 py-1 font-mono text-[9.5px] uppercase tracking-wider text-[#6d727c]">
+                  3D Signal, Power &amp; Coolant Flows
+                </div>
+                {FLOW_PRESETS.map((flow) => {
+                  const active = activeSimulation === flow.id;
+                  return (
+                    <button
+                      key={flow.id}
+                      type="button"
+                      onClick={() => {
+                        if (flow.id === 'none') {
+                          setActiveSimulation('none');
+                          clearAllOverlays();
+                        } else {
+                          setActiveSimulation(flow.id);
+                        }
+                        setOpenMenu('none');
+                      }}
+                      className={`flex w-full items-start gap-2 rounded-[3px] px-2 py-1.5 text-left transition ${
+                        active
+                          ? 'bg-[#1a1f26] text-[#F5F5F7]'
+                          : 'text-[#c3c7cf] hover:bg-[#15171A] hover:text-[#F5F5F7]'
+                      }`}
+                    >
+                      <span
+                        className="mt-1 h-2 w-2 shrink-0 rounded-full"
+                        style={{ backgroundColor: flow.color }}
+                      />
+                      <div className="min-w-0">
+                        <div className="text-[11px] font-medium leading-tight">{flow.label}</div>
+                        <div className="text-[9.5px] text-[#7c828d]">{flow.hint}</div>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
           </div>
 
-          <div className="flex items-center gap-0.5 rounded-[4px] border border-[#282B30] bg-[#101114]/90 p-0.5 backdrop-blur-md">
+          {/* 2. View Options Dropdown (Camera Presets + Display Modes) */}
+          <div className="relative">
             <button
               type="button"
-              onClick={() => setAutoRotate(!autoRotate)}
-              className={`flex h-6 items-center gap-1 rounded-[2px] px-2 text-[10px] transition ${
-                autoRotate ? 'bg-[#76B900]/20 text-[#76B900]' : 'text-[#92969E] hover:text-[#F5F5F7]'
+              onClick={() => setOpenMenu(openMenu === 'view' ? 'none' : 'view')}
+              className={`flex h-7 items-center gap-1.5 rounded-[4px] border px-2.5 text-[11px] font-medium backdrop-blur-md transition ${
+                openMenu === 'view' || showLabels || transparentChassis || xrayMode || autoRotate
+                  ? 'border-[#3e444f] bg-[#15171A]/95 text-[#F5F5F7]'
+                  : 'border-[#282B30] bg-[#101114]/90 text-[#c3c7cf] hover:border-[#4b515c] hover:text-[#F5F5F7]'
               }`}
-              title="Toggle 360° auto-rotation"
             >
-              <RotateCw className="h-3 w-3" />
-              <span className="hidden lg:inline">Spin</span>
+              <SlidersHorizontal className="h-3.5 w-3.5 text-[#92969E]" />
+              <span>View</span>
+              <ChevronDown className="h-3 w-3 text-[#92969E]" />
             </button>
-            <button
-              type="button"
-              onClick={() => setShowLabels(!showLabels)}
-              className={`flex h-6 items-center gap-1 rounded-[2px] px-2 text-[10px] transition ${
-                showLabels ? 'bg-[#76B900]/20 text-[#76B900]' : 'text-[#92969E] hover:text-[#F5F5F7]'
-              }`}
-              title="Toggle 3D component labels"
-            >
-              <Tag className="h-3 w-3" />
-              <span className="hidden lg:inline">Labels</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setTransparentChassis(!transparentChassis)}
-              className={`flex h-6 items-center gap-1 rounded-[2px] px-2 text-[10px] transition ${
-                transparentChassis ? 'bg-[#00D9FF]/20 text-[#00D9FF]' : 'text-[#92969E] hover:text-[#F5F5F7]'
-              }`}
-              title="Transparent outer chassis"
-            >
-              <Eye className="h-3 w-3" />
-              <span className="hidden lg:inline">Glass</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setXrayMode(!xrayMode)}
-              className={`flex h-6 items-center gap-1 rounded-[2px] px-2 text-[10px] transition ${
-                xrayMode ? 'bg-[#00D9FF]/20 text-[#00D9FF]' : 'text-[#92969E] hover:text-[#F5F5F7]'
-              }`}
-              title="X-Ray wireframe mode"
-            >
-              <ScanEye className="h-3 w-3" />
-              <span className="hidden lg:inline">X-Ray</span>
-            </button>
-          </div>
-        </div>
-      </div>
 
-      {/* Middle-Left: Collapsible 3D Connection Overlay Toolbar & Educational Simulations */}
-      <div className="my-auto flex flex-col items-start gap-2">
-        <div className="pointer-events-auto rounded-[4px] border border-[#282B30] bg-[#101114]/92 backdrop-blur-md">
+            {openMenu === 'view' && (
+              <div className="absolute top-9 right-0 z-30 w-56 rounded-[4px] border border-[#282B30] bg-[#101114]/96 p-2 shadow-xl backdrop-blur-md">
+                <div className="mb-1.5 font-mono text-[9.5px] uppercase tracking-wider text-[#6d727c]">
+                  Camera Angle
+                </div>
+                <div className="grid grid-cols-3 gap-1">
+                  {CAMERA_BUTTONS.map((btn) => (
+                    <button
+                      key={btn.id}
+                      type="button"
+                      onClick={() => {
+                        requestCameraPreset(btn.id);
+                        setOpenMenu('none');
+                      }}
+                      className={`h-7 rounded-[3px] border font-mono text-[10px] transition ${
+                        cameraPreset === btn.id
+                          ? 'border-[#76B900]/70 bg-[#1a1f24] text-[#76B900]'
+                          : 'border-[#282B30] bg-[#15171A] text-[#c3c7cf] hover:text-[#F5F5F7]'
+                      }`}
+                    >
+                      {btn.label}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="mt-2.5 mb-1.5 border-t border-[#282B30] pt-2 font-mono text-[9.5px] uppercase tracking-wider text-[#6d727c]">
+                  Display
+                </div>
+                <div className="space-y-1">
+                  {[
+                    { label: '3D Callout Labels', active: showLabels, toggle: () => setShowLabels(!showLabels) },
+                    { label: 'Glass Enclosure', active: transparentChassis, toggle: () => setTransparentChassis(!transparentChassis) },
+                    { label: 'X-Ray Wireframe', active: xrayMode, toggle: () => setXrayMode(!xrayMode) },
+                    { label: 'Auto-Rotate', active: autoRotate, toggle: () => setAutoRotate(!autoRotate) },
+                  ].map((item) => (
+                    <button
+                      key={item.label}
+                      type="button"
+                      onClick={item.toggle}
+                      className="flex w-full items-center justify-between rounded-[3px] px-2 py-1.5 text-[11px] text-[#c3c7cf] transition hover:bg-[#15171A] hover:text-[#F5F5F7]"
+                    >
+                      <span className="flex items-center gap-1.5">
+                        <Eye className={`h-3 w-3 ${item.active ? 'text-[#76B900]' : 'text-[#6d727c]'}`} />
+                        {item.label}
+                      </span>
+                      <span
+                        className={`rounded-full px-1.5 py-0.5 font-mono text-[9px] ${
+                          item.active
+                            ? 'bg-[#76B900]/20 text-[#76B900]'
+                            : 'bg-[#1a1d24] text-[#6d727c]'
+                        }`}
+                      >
+                        {item.active ? 'ON' : 'OFF'}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* 3. One-Click Reset View */}
           <button
             type="button"
-            onClick={() => setOverlaysOpen((v) => !v)}
-            className="flex w-full items-center justify-between gap-2.5 px-2.5 py-1.5 text-left"
+            onClick={exitFocusedView}
+            className="flex h-7 w-7 items-center justify-center rounded-[4px] border border-[#282B30] bg-[#101114]/90 text-[#92969E] backdrop-blur-md transition hover:border-[#4b515c] hover:text-[#F5F5F7]"
+            title="Reset to full rack overview (R)"
           >
-            <div className="flex items-center gap-1.5">
-              <Network
-                className={`h-3.5 w-3.5 ${
-                  activeOverlayCount > 0 ? 'text-[#76B900]' : 'text-[#92969E]'
-                }`}
-              />
-              <span className="font-mono text-[10px] font-medium uppercase tracking-wider text-[#F5F5F7]">
-                3D Overlays
-              </span>
-              {activeOverlayCount > 0 && (
-                <span className="rounded-[2px] bg-[#76B900]/20 px-1.5 py-0.5 font-mono text-[9px] text-[#76B900]">
-                  {activeOverlayCount}
-                </span>
-              )}
-            </div>
-            {overlaysOpen ? (
-              <ChevronUp className="h-3.5 w-3.5 text-[#92969E]" />
-            ) : (
-              <ChevronDown className="h-3.5 w-3.5 text-[#92969E]" />
-            )}
+            <RotateCcw className="h-3.5 w-3.5" />
           </button>
-
-          {overlaysOpen && (
-            <div className="flex flex-col gap-1 border-t border-[#282B30] p-2">
-              {activeOverlayCount > 0 && (
-                <button
-                  type="button"
-                  onClick={clearAllOverlays}
-                  className="mb-0.5 self-end font-mono text-[9px] text-[#92969E] hover:text-[#F5F5F7]"
-                >
-                  Clear All
-                </button>
-              )}
-
-              {OVERLAY_KEYS.map((key) => {
-                const active = activeOverlays[key];
-                return (
-                  <button
-                    key={key}
-                    type="button"
-                    onClick={() => toggleOverlay(key)}
-                    className={`flex items-center justify-between gap-2 rounded-[2px] border px-2 py-1 text-left text-[10.5px] transition ${
-                      active
-                        ? 'border-[#3e444f] bg-[#1a1e24] text-[#F5F5F7]'
-                        : 'border-transparent bg-transparent text-[#92969E] hover:bg-[#15171A] hover:text-[#F5F5F7]'
-                    }`}
-                  >
-                    <span className="flex items-center gap-1.5">
-                      <span
-                        className="h-2 w-2 rounded-full transition"
-                        style={{
-                          backgroundColor: CONNECTION_COLORS[key],
-                          opacity: active ? 1 : 0.4,
-                        }}
-                      />
-                      <span>{CONNECTION_LABELS[key]}</span>
-                    </span>
-                  </button>
-                );
-              })}
-
-              {activeOverlays.nvlink && (
-                <button
-                  type="button"
-                  onClick={() => setExpandNvlinkBundles(!expandNvlinkBundles)}
-                  className="mt-1 rounded-[2px] border border-[#76B900]/40 bg-[#76B900]/10 px-2 py-1 font-mono text-[9.5px] text-[#76B900] hover:bg-[#76B900]/20"
-                >
-                  {expandNvlinkBundles ? 'Bundle 18 Trays' : 'Expand All 18 Trays'}
-                </button>
-              )}
-
-              {activeOverlayCount > 0 && (
-                <div className="mt-1 border-t border-[#282B30] pt-1 font-mono text-[8.5px] text-[#6d727c]">
-                  Schematic cable routing
-                </div>
-              )}
-            </div>
-          )}
         </div>
-
-        <SimulationControlBar />
       </div>
 
-      {/* Bottom Dock: Interactive Real-Time Exploded-View Controller */}
-      <div className="pointer-events-auto mx-auto w-full max-w-[780px] rounded-[4px] border border-[#282B30] bg-[#101114]/94 px-3.5 py-2.5 backdrop-blur-md">
-        <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-          {/* Assembly Scope Selector */}
-          <div className="flex items-center gap-1.5">
-            <Layers className="h-3.5 w-3.5 text-[#76B900]" />
-            <span className="font-mono text-[10px] uppercase tracking-wider text-[#92969E]">
-              Explode Scope:
-            </span>
-            <select
-              value={explodeTarget}
-              onChange={(e) => setExplodeTarget(e.target.value as ExplodeTarget)}
-              aria-label="Exploded view target assembly"
-              className="h-6 rounded-[3px] border border-[#282B30] bg-[#15171A] px-2 text-[11px] text-[#F5F5F7] outline-none focus:border-[#76B900]"
-            >
-              {EXPLODE_TARGETS.map((t) => (
-                <option key={t.id} value={t.id}>
-                  {t.label}
-                </option>
-              ))}
-            </select>
-          </div>
+      {/* Bottom Dock: Compact Single-Row Explode Bar (Automatically scoped to current view) */}
+      <div className="pointer-events-auto mx-auto flex w-full max-w-[440px] items-center gap-2.5 rounded-[4px] border border-[#282B30] bg-[#101114]/92 px-3 py-2 backdrop-blur-md">
+        <button
+          type="button"
+          onClick={toggleExplodedAssembly}
+          className={`h-7 shrink-0 rounded-[3px] border px-2.5 text-[11px] font-medium transition ${
+            explodeFactor > 0.1
+              ? 'border-[#76B900]/70 bg-[#76B900]/15 text-[#76B900]'
+              : 'border-[#282B30] bg-[#15171A] text-[#F5F5F7] hover:border-[#76B900]'
+          }`}
+        >
+          {explodeFactor > 0.1 ? 'Assemble' : 'Explode'}
+        </button>
 
-          {/* Toggle & Animation Controls */}
-          <div className="flex items-center gap-1.5">
-            <span className="font-mono text-[11px] font-semibold text-[#76B900]">
-              {explodePct}%
-            </span>
-            <button
-              type="button"
-              onClick={toggleExplodedAssembly}
-              className="h-6 rounded-[3px] border border-[#282B30] bg-[#15171A] px-2.5 text-[10.5px] font-medium text-[#F5F5F7] transition hover:border-[#76B900]"
-            >
-              {explodeFactor > 0.1 ? 'Assemble' : 'Explode'}
-            </button>
-            <button
-              type="button"
-              onClick={() => setPlayingAssemblyAnim(!isPlayingAssemblyAnim)}
-              className={`flex h-6 items-center gap-1 rounded-[3px] border px-2.5 text-[10.5px] font-medium transition ${
-                isPlayingAssemblyAnim
-                  ? 'border-[#76B900] bg-[#76B900]/15 text-[#76B900]'
-                  : 'border-[#282B30] bg-[#15171A] text-[#F5F5F7] hover:border-[#76B900]'
-              }`}
-            >
-              {isPlayingAssemblyAnim ? <Pause className="h-3 w-3" /> : <Play className="h-3 w-3" />}
-              <span>{isPlayingAssemblyAnim ? 'Stop' : 'Play Assembly'}</span>
-            </button>
-          </div>
-        </div>
-
-        {/* 0–100% Real-Time Slider + Engineering Stage Ticks */}
         <input
           type="range"
           min={0}
@@ -376,31 +329,25 @@ export function ViewportHudControls() {
             setExplodeFactor(Number(e.target.value) / 100);
           }}
           aria-label="Exploded view percentage"
-          className="cad-slider w-full"
+          className="cad-slider flex-1"
         />
-        <div className="mt-1 flex justify-between font-mono text-[9px] text-[#7c828d]">
-          {[
-            { pct: 0, text: '0% Assembled' },
-            { pct: 25, text: '25% Panels' },
-            { pct: 50, text: '50% Trays' },
-            { pct: 75, text: '75% Infra' },
-            { pct: 100, text: '100% Exploded' },
-          ].map((tick) => (
-            <button
-              key={tick.pct}
-              type="button"
-              onClick={() => {
-                setPlayingAssemblyAnim(false);
-                setExplodeFactor(tick.pct / 100);
-              }}
-              className={`transition hover:text-[#F5F5F7] ${
-                Math.abs(explodePct - tick.pct) <= 8 ? 'text-[#F5F5F7]' : ''
-              }`}
-            >
-              {tick.text}
-            </button>
-          ))}
-        </div>
+
+        <span className="w-8 shrink-0 text-right font-mono text-[10.5px] font-medium text-[#92969E]">
+          {explodePct}%
+        </span>
+
+        <button
+          type="button"
+          onClick={() => setPlayingAssemblyAnim(!isPlayingAssemblyAnim)}
+          className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-[3px] border transition ${
+            isPlayingAssemblyAnim
+              ? 'border-[#76B900] bg-[#76B900]/15 text-[#76B900]'
+              : 'border-[#282B30] bg-[#15171A] text-[#92969E] hover:border-[#76B900] hover:text-[#F5F5F7]'
+          }`}
+          title={isPlayingAssemblyAnim ? 'Pause animation' : 'Animate assembly'}
+        >
+          {isPlayingAssemblyAnim ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
+        </button>
       </div>
     </div>
   );

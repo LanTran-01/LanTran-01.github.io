@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import type {
   AppMode,
+  CameraFocusMode,
   CameraPreset,
   ConnectionType,
   ExplodeTarget,
@@ -8,7 +9,41 @@ import type {
   TopologyLayerId,
   WorkspaceLayout,
 } from '../types/hardware';
-import { HARDWARE_NODES, resolveOwningComputeTrayId } from '../data/hardware/gb200HardwareModel';
+import {
+  HARDWARE_NODES,
+  resolveOwningComputeTrayId,
+  resolveOwningSwitchTrayId,
+} from '../data/hardware/gb200HardwareModel';
+
+const EXPANDABLE_STANDALONE_MODULES = new Set([
+  'power-supply-units',
+  'nvlink-backplane',
+  'cable-cartridges',
+  'dc-busbar',
+  'cooling-manifolds',
+  'rack-chassis',
+]);
+
+function resolveFocusedModuleId(id: string): string | null {
+  const computeTray = resolveOwningComputeTrayId(id);
+  if (computeTray) return computeTray;
+  const switchTray = resolveOwningSwitchTrayId(id);
+  if (switchTray) return switchTray;
+  if (id.startsWith('power-shelf-')) return id;
+  if (id.startsWith('mgmt-switch-')) return id;
+  if (EXPANDABLE_STANDALONE_MODULES.has(id)) return id;
+  return null;
+}
+
+function resolveExplodeTargetForModule(moduleId: string | null): ExplodeTarget {
+  if (!moduleId) return 'rack';
+  if (moduleId.startsWith('compute-tray-')) return 'compute-tray';
+  if (moduleId.startsWith('switch-tray-')) return 'switch-tray';
+  if (moduleId.startsWith('power-shelf-') || moduleId === 'power-supply-units') return 'power-shelf';
+  if (moduleId.startsWith('mgmt-switch-')) return 'mgmt-switch';
+  if (moduleId === 'cooling-manifolds') return 'cooling';
+  return 'rack';
+}
 
 interface ExplorerState {
   // Navigation & layout
@@ -31,12 +66,14 @@ interface ExplorerState {
   expandedTreeIds: Record<string, boolean>;
   searchQuery: string;
 
-  // Internal tray inspection
+  // Focused / expanded 3D module inspection (compute tray, switch tray, power shelf, mgmt switch, infra, chassis)
+  focusedModuleId: string | null;
   focusedComputeTrayId: string | null;
   trayCoverRemoved: boolean;
 
   // 3D viewport controls
   cameraPreset: CameraPreset;
+  cameraFocusMode: CameraFocusMode;
   cameraRequestNonce: number;
   autoRotate: boolean;
   showLabels: boolean;
@@ -87,6 +124,7 @@ interface ExplorerState {
 
   enterComputeTrayView: (trayId: string) => void;
   exitComputeTrayView: () => void;
+  exitFocusedView: () => void;
   setTrayCoverRemoved: (removed: boolean) => void;
 
   requestCameraPreset: (preset: CameraPreset) => void;
@@ -130,13 +168,23 @@ const DEFAULT_OVERLAYS: Record<ConnectionType, boolean> = {
   management: false,
 };
 
+const ZERO_SUB_EXPLODE: Record<ExplodeTarget, number> = {
+  rack: 0,
+  'compute-tray': 0,
+  'switch-tray': 0,
+  superchip: 0,
+  'power-shelf': 0,
+  'mgmt-switch': 0,
+  cooling: 0,
+};
+
 export const useExplorerStore = create<ExplorerState>((set, get) => ({
   appMode: 'overview',
   workspaceLayout: 'viewport',
   leftSidebarOpen: true,
   rightSidebarOpen: true,
-  leftSidebarWidth: 290,
-  rightSidebarWidth: 330,
+  leftSidebarWidth: 268,
+  rightSidebarWidth: 320,
 
   introCompleted: false,
   introSkipped: false,
@@ -147,17 +195,19 @@ export const useExplorerStore = create<ExplorerState>((set, get) => ({
   hiddenIds: {},
   expandedTreeIds: {
     'rack-root': true,
-    'group-compute-trays': true,
+    'group-compute-trays': false,
     'group-switch-trays': false,
     'group-power-shelves': false,
     'group-mgmt-switches': false,
   },
   searchQuery: '',
 
+  focusedModuleId: null,
   focusedComputeTrayId: null,
   trayCoverRemoved: false,
 
   cameraPreset: 'isometric',
+  cameraFocusMode: 'preset',
   cameraRequestNonce: 0,
   autoRotate: false,
   showLabels: false,
@@ -166,14 +216,7 @@ export const useExplorerStore = create<ExplorerState>((set, get) => ({
 
   explodeFactor: 0,
   explodeTarget: 'rack',
-  subExplodeFactors: {
-    rack: 0,
-    'compute-tray': 0,
-    'switch-tray': 0,
-    superchip: 0,
-    'power-shelf': 0,
-    cooling: 0,
-  },
+  subExplodeFactors: { ...ZERO_SUB_EXPLODE },
   isPlayingAssemblyAnim: false,
 
   activeOverlays: { ...DEFAULT_OVERLAYS },
@@ -195,14 +238,19 @@ export const useExplorerStore = create<ExplorerState>((set, get) => ({
       set({
         appMode: mode,
         workspaceLayout: 'viewport',
+        selectedId: 'rack-root',
+        focusedModuleId: null,
         focusedComputeTrayId: null,
+        trayCoverRemoved: false,
         explodeFactor: 0,
         explodeTarget: 'rack',
-        subExplodeFactors: { ...state.subExplodeFactors, rack: 0 },
+        subExplodeFactors: { ...ZERO_SUB_EXPLODE },
         transparentChassis: false,
         xrayMode: false,
         activeOverlays: { ...DEFAULT_OVERLAYS },
+        activeSimulation: 'none',
         cameraPreset: 'isometric',
+        cameraFocusMode: 'preset',
         cameraRequestNonce: state.cameraRequestNonce + 1,
       });
     } else if (mode === 'hardware') {
@@ -221,8 +269,10 @@ export const useExplorerStore = create<ExplorerState>((set, get) => ({
         explodeTarget: 'rack',
         explodeFactor: nextExp,
         subExplodeFactors: { ...state.subExplodeFactors, rack: nextExp },
+        focusedModuleId: null,
         focusedComputeTrayId: null,
         cameraPreset: 'isometric',
+        cameraFocusMode: 'preset',
         cameraRequestNonce: state.cameraRequestNonce + 1,
       });
     } else if (mode === 'topology') {
@@ -235,32 +285,36 @@ export const useExplorerStore = create<ExplorerState>((set, get) => ({
       set({
         appMode: mode,
         workspaceLayout: state.workspaceLayout === 'topology' ? 'split' : state.workspaceLayout,
+        focusedModuleId: 'cooling-manifolds',
         focusedComputeTrayId: null,
         explodeFactor: 0.35,
-        subExplodeFactors: { ...state.subExplodeFactors, rack: 0.35, cooling: 0.35 },
+        explodeTarget: 'cooling',
+        subExplodeFactors: { ...state.subExplodeFactors, rack: 0.25, cooling: 0.55 },
         activeTopologyLayer: 'liquid-cooling',
         transparentChassis: true,
         activeOverlays: { ...DEFAULT_OVERLAYS, 'coolant-supply': true, 'coolant-return': true },
         activeSimulation: 'coolant-circulation',
         simulationPlaying: true,
         selectedId: 'cooling-manifolds',
-        cameraPreset: 'rear',
+        cameraFocusMode: 'component',
         cameraRequestNonce: state.cameraRequestNonce + 1,
       });
     } else if (mode === 'power') {
       set({
         appMode: mode,
         workspaceLayout: state.workspaceLayout === 'topology' ? 'split' : state.workspaceLayout,
+        focusedModuleId: 'dc-busbar',
         focusedComputeTrayId: null,
         explodeFactor: 0.35,
-        subExplodeFactors: { ...state.subExplodeFactors, rack: 0.35, 'power-shelf': 0.35 },
+        explodeTarget: 'power-shelf',
+        subExplodeFactors: { ...state.subExplodeFactors, rack: 0.25, 'power-shelf': 0.5 },
         activeTopologyLayer: 'power-dist',
         transparentChassis: true,
         activeOverlays: { ...DEFAULT_OVERLAYS, power: true },
         activeSimulation: 'power-distribution',
         simulationPlaying: true,
         selectedId: 'dc-busbar',
-        cameraPreset: 'rear',
+        cameraFocusMode: 'component',
         cameraRequestNonce: state.cameraRequestNonce + 1,
       });
     }
@@ -269,14 +323,15 @@ export const useExplorerStore = create<ExplorerState>((set, get) => ({
   setWorkspaceLayout: (layout) => set({ workspaceLayout: layout }),
   setLeftSidebarOpen: (open) => set({ leftSidebarOpen: open }),
   setRightSidebarOpen: (open) => set({ rightSidebarOpen: open }),
-  setLeftSidebarWidth: (w) => set({ leftSidebarWidth: Math.min(440, Math.max(220, w)) }),
-  setRightSidebarWidth: (w) => set({ rightSidebarWidth: Math.min(460, Math.max(260, w)) }),
+  setLeftSidebarWidth: (w) => set({ leftSidebarWidth: Math.min(400, Math.max(210, w)) }),
+  setRightSidebarWidth: (w) => set({ rightSidebarWidth: Math.min(440, Math.max(260, w)) }),
   completeIntro: () => set({ introCompleted: true }),
   skipIntro: () =>
     set((s) => ({
       introCompleted: true,
       introSkipped: true,
       cameraPreset: 'isometric',
+      cameraFocusMode: 'preset',
       cameraRequestNonce: s.cameraRequestNonce + 1,
     })),
 
@@ -285,19 +340,57 @@ export const useExplorerStore = create<ExplorerState>((set, get) => ({
     if (!node) return;
     const state = get();
 
-    // Auto-expand ancestor tree nodes so the selection is visible in explorer
+    // Auto-expand ancestor tree nodes AND the clicked node itself if it has children
     const expanded = { ...state.expandedTreeIds };
+    if (node.childrenIds.length > 0) {
+      expanded[id] = true;
+    }
     let cursor = node.parentId;
     while (cursor) {
       expanded[cursor] = true;
       cursor = HARDWARE_NODES[cursor]?.parentId ?? null;
     }
 
-    // Determine if this belongs to a compute tray
-    const owningTray = resolveOwningComputeTrayId(id);
-    const shouldEnterInternal =
-      opts?.enterInternalIfTray !== false &&
-      (id.startsWith('compute-tray-') || (owningTray !== null && node.supportsInternalView));
+    const allowExpand = opts?.enterInternalIfTray !== false;
+    const nextModuleId = allowExpand ? resolveFocusedModuleId(id) : null;
+    const nextComputeTrayId =
+      nextModuleId && nextModuleId.startsWith('compute-tray-') ? nextModuleId : null;
+    const nextExplodeTarget = resolveExplodeTargetForModule(nextModuleId);
+
+    const hasRemovableCover =
+      nextModuleId !== null &&
+      (nextModuleId.startsWith('compute-tray-') ||
+        nextModuleId.startsWith('switch-tray-') ||
+        nextModuleId.startsWith('power-shelf-') ||
+        nextModuleId.startsWith('mgmt-switch-'));
+
+    // Reset unrelated sub-explode factors when switching modules; gently reveal internal chips when clicking silicon
+    const nextSubExplodes: Record<ExplodeTarget, number> = { ...state.subExplodeFactors };
+    if (nextModuleId !== state.focusedModuleId) {
+      nextSubExplodes['compute-tray'] = 0;
+      nextSubExplodes['switch-tray'] = 0;
+      nextSubExplodes.superchip = 0;
+      nextSubExplodes['power-shelf'] = 0;
+      nextSubExplodes['mgmt-switch'] = 0;
+      nextSubExplodes.cooling = 0;
+    }
+
+    // Auto-lift cold plates when user clicks silicon hidden underneath them
+    if (
+      nextComputeTrayId &&
+      (node.category === 'superchip' || node.category === 'processor' || node.category === 'memory')
+    ) {
+      nextSubExplodes['compute-tray'] = Math.max(nextSubExplodes['compute-tray'], 0.55);
+    }
+    if (
+      nextModuleId?.startsWith('switch-tray-') &&
+      id.includes('-nvswitch-')
+    ) {
+      nextSubExplodes['switch-tray'] = Math.max(nextSubExplodes['switch-tray'], 0.55);
+    }
+    if (nextModuleId?.startsWith('power-shelf-') || nextModuleId === 'power-supply-units') {
+      nextSubExplodes['power-shelf'] = Math.max(nextSubExplodes['power-shelf'], 0.55);
+    }
 
     // Synchronize topology layer context when helpful
     let nextLayer = state.activeTopologyLayer;
@@ -311,21 +404,24 @@ export const useExplorerStore = create<ExplorerState>((set, get) => ({
       nextLayer = 'nvlink-fabric';
     }
 
+    const shouldFocusCamera = opts?.focusCamera !== false;
+    const isRoot = id === 'rack-root';
+
     set({
       selectedId: id,
       expandedTreeIds: expanded,
       activeTopologyLayer: nextLayer,
-      focusedComputeTrayId: shouldEnterInternal && owningTray ? owningTray : state.focusedComputeTrayId,
-      trayCoverRemoved: shouldEnterInternal && owningTray ? true : state.trayCoverRemoved,
-      explodeTarget: shouldEnterInternal && owningTray ? 'compute-tray' : state.explodeTarget,
-      explodeFactor:
-        shouldEnterInternal && owningTray
-          ? state.subExplodeFactors['compute-tray']
-          : state.explodeFactor,
-      cameraRequestNonce:
-        opts?.focusCamera || (shouldEnterInternal && owningTray)
-          ? state.cameraRequestNonce + 1
-          : state.cameraRequestNonce,
+      focusedModuleId: nextModuleId,
+      focusedComputeTrayId: nextComputeTrayId,
+      trayCoverRemoved: hasRemovableCover,
+      explodeTarget: nextExplodeTarget,
+      subExplodeFactors: nextSubExplodes,
+      explodeFactor: nextSubExplodes[nextExplodeTarget] ?? 0,
+      isPlayingAssemblyAnim: false,
+      autoRotate: false,
+      cameraPreset: isRoot ? 'isometric' : state.cameraPreset,
+      cameraFocusMode: isRoot ? 'preset' : shouldFocusCamera ? 'component' : state.cameraFocusMode,
+      cameraRequestNonce: shouldFocusCamera ? state.cameraRequestNonce + 1 : state.cameraRequestNonce,
     });
   },
 
@@ -365,24 +461,27 @@ export const useExplorerStore = create<ExplorerState>((set, get) => ({
   setSearchQuery: (q) => set({ searchQuery: q }),
 
   enterComputeTrayView: (trayId) => {
-    const state = get();
-    set({
-      focusedComputeTrayId: trayId,
-      selectedId: trayId,
-      trayCoverRemoved: true,
-      explodeTarget: 'compute-tray',
-      cameraPreset: 'tray-internal',
-      cameraRequestNonce: state.cameraRequestNonce + 1,
-    });
+    get().selectComponent(trayId, { focusCamera: true, enterInternalIfTray: true });
   },
 
   exitComputeTrayView: () => {
+    get().exitFocusedView();
+  },
+
+  exitFocusedView: () => {
     const state = get();
     set({
+      selectedId: 'rack-root',
+      focusedModuleId: null,
       focusedComputeTrayId: null,
+      isolatedId: null,
       trayCoverRemoved: false,
       explodeTarget: 'rack',
+      explodeFactor: 0,
+      subExplodeFactors: { ...ZERO_SUB_EXPLODE },
+      isPlayingAssemblyAnim: false,
       cameraPreset: 'isometric',
+      cameraFocusMode: 'preset',
       cameraRequestNonce: state.cameraRequestNonce + 1,
     });
   },
@@ -392,12 +491,16 @@ export const useExplorerStore = create<ExplorerState>((set, get) => ({
   requestCameraPreset: (preset) =>
     set((s) => ({
       cameraPreset: preset,
+      cameraFocusMode: 'preset',
       autoRotate: false,
       cameraRequestNonce: s.cameraRequestNonce + 1,
     })),
 
   triggerFocusCamera: () =>
     set((s) => ({
+      cameraFocusMode: s.selectedId === 'rack-root' ? 'preset' : 'component',
+      cameraPreset: s.selectedId === 'rack-root' ? 'isometric' : s.cameraPreset,
+      autoRotate: false,
       cameraRequestNonce: s.cameraRequestNonce + 1,
     })),
 

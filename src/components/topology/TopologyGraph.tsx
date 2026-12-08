@@ -14,11 +14,8 @@ import {
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
 import {
-  Maximize2,
-  Minimize2,
   RotateCcw,
   Search,
-  Sparkles,
   X,
 } from 'lucide-react';
 import {
@@ -46,8 +43,6 @@ function TopologyGraphInner() {
   const topologyExpandedGroups = useExplorerStore((s) => s.topologyExpandedGroups);
   const topologySearchQuery = useExplorerStore((s) => s.topologySearchQuery);
   const setTopologySearchQuery = useExplorerStore((s) => s.setTopologySearchQuery);
-  const topologyFullscreen = useExplorerStore((s) => s.topologyFullscreen);
-  const setTopologyFullscreen = useExplorerStore((s) => s.setTopologyFullscreen);
   const selectedId = useExplorerStore((s) => s.selectedId);
   const selectComponent = useExplorerStore((s) => s.selectComponent);
   const focusedComputeTrayId = useExplorerStore((s) => s.focusedComputeTrayId);
@@ -56,7 +51,7 @@ function TopologyGraphInner() {
   const simulationPlaying = useExplorerStore((s) => s.simulationPlaying);
 
   const [hiddenConnTypes, setHiddenConnTypes] = useState<Record<string, boolean>>({});
-  const [highlightFullPath, setHighlightFullPath] = useState<boolean>(true);
+  const highlightFullPath = true;
   const [layoutNonce, setLayoutNonce] = useState(0);
 
   const activeComputeTrayId =
@@ -203,7 +198,7 @@ function TopologyGraphInner() {
     (_: React.MouseEvent, node: Node<TopologyGraphNodeData>) => {
       setSelectedEdgeId(null);
       if (node.data.hardwareId) {
-        selectComponent(node.data.hardwareId, { focusCamera: true, enterInternalIfTray: false });
+        selectComponent(node.data.hardwareId, { focusCamera: true, enterInternalIfTray: true });
       }
     },
     [selectComponent, setSelectedEdgeId]
@@ -217,22 +212,18 @@ function TopologyGraphInner() {
   );
 
   return (
-    <div
-      className={`flex h-full w-full flex-col bg-[#08090B] ${
-        topologyFullscreen ? 'fixed inset-0 z-50' : 'relative'
-      }`}
-    >
-      {/* Layer Switcher & Graph Toolbar */}
+    <div className="relative flex h-full w-full flex-col bg-[#08090B]">
+      {/* Layer Switcher & Compact Toolbar */}
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#282B30] bg-[#101114] px-3 py-2">
         <div className="flex flex-wrap items-center gap-1">
-          {TOPOLOGY_LAYERS.map((layer, idx) => {
+          {TOPOLOGY_LAYERS.map((layer) => {
             const active = layer.id === activeTopologyLayer;
             return (
               <button
                 key={layer.id}
                 type="button"
                 onClick={() => setActiveTopologyLayer(layer.id)}
-                className={`flex items-center gap-1.5 rounded-[3px] border px-2 py-1 text-[11px] font-medium transition ${
+                className={`flex items-center gap-1.5 rounded-[3px] border px-2.5 py-1 text-[11px] font-medium transition ${
                   active
                     ? 'border-[#76B900] bg-[#15171A] text-[#F5F5F7]'
                     : 'border-transparent bg-transparent text-[#92969E] hover:border-[#282B30] hover:text-[#F5F5F7]'
@@ -242,7 +233,6 @@ function TopologyGraphInner() {
                   className="h-1.5 w-1.5 rounded-full"
                   style={{ backgroundColor: layer.accent }}
                 />
-                <span className="font-mono text-[10px] opacity-60">L{idx + 1}</span>
                 <span>{layer.shortTitle}</span>
               </button>
             );
@@ -257,8 +247,8 @@ function TopologyGraphInner() {
               type="text"
               value={topologySearchQuery}
               onChange={(e) => setTopologySearchQuery(e.target.value)}
-              placeholder="Search graph..."
-              className="h-7 w-36 rounded-[3px] border border-[#282B30] bg-[#08090B] pr-6 pl-6 text-[11px] text-[#F5F5F7] placeholder-[#686d76] outline-none focus:border-[#76B900]"
+              placeholder="Search..."
+              className="h-7 w-32 rounded-[3px] border border-[#282B30] bg-[#08090B] pr-6 pl-6 text-[11px] text-[#F5F5F7] placeholder-[#686d76] outline-none focus:border-[#76B900]"
             />
             {topologySearchQuery && (
               <button
@@ -273,35 +263,11 @@ function TopologyGraphInner() {
 
           <button
             type="button"
-            onClick={() => setHighlightFullPath((v) => !v)}
-            className={`flex h-7 items-center gap-1 rounded-[3px] border px-2 text-[11px] transition ${
-              highlightFullPath
-                ? 'border-[#76B900]/60 bg-[#76B900]/10 text-[#F5F5F7]'
-                : 'border-[#282B30] bg-[#15171A] text-[#92969E] hover:text-[#F5F5F7]'
-            }`}
-            title="Toggle full communication path vs direct neighbor highlighting"
-          >
-            <Sparkles className="h-3 w-3" />
-            <span className="hidden sm:inline">{highlightFullPath ? 'Full Path' : '1-Hop'}</span>
-          </button>
-
-          <button
-            type="button"
             onClick={() => setLayoutNonce((n) => n + 1)}
-            className="flex h-7 items-center gap-1 rounded-[3px] border border-[#282B30] bg-[#15171A] px-2 text-[11px] text-[#92969E] transition hover:border-[#4b515c] hover:text-[#F5F5F7]"
-            title="Auto-layout & fit view"
-          >
-            <RotateCcw className="h-3 w-3" />
-            <span className="hidden sm:inline">Auto Layout</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setTopologyFullscreen(!topologyFullscreen)}
             className="flex h-7 w-7 items-center justify-center rounded-[3px] border border-[#282B30] bg-[#15171A] text-[#92969E] transition hover:border-[#4b515c] hover:text-[#F5F5F7]"
-            title={topologyFullscreen ? 'Exit fullscreen' : 'Fullscreen topology'}
+            title="Reset graph layout"
           >
-            {topologyFullscreen ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
+            <RotateCcw className="h-3.5 w-3.5" />
           </button>
         </div>
       </div>
