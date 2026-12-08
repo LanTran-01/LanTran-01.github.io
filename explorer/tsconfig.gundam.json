@@ -1,9 +1,0 @@
-{
-  "extends": "./tsconfig.base.json",
-  "compilerOptions": {
-    "tsBuildInfoFile": "./node_modules/.tmp/tsconfig.gundam.tsbuildinfo",
-    "paths": { "@/*": ["src/*"], "@machine/*": ["src/machines/gundam/*"] }
-  },
-  "include": ["src", "harness"],
-  "exclude": ["src/machines/cubesat", "src/machines/v2", "src/machines/derby"]
-}

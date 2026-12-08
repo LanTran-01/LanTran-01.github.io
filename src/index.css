@@ -1,0 +1,114 @@
+@import "tailwindcss";
+
+@layer base {
+  :root {
+    --bg-main: #08090B;
+    --bg-secondary: #101114;
+    --bg-panel: #15171A;
+    --border-color: #282B30;
+    --text-primary: #F5F5F7;
+    --text-secondary: #92969E;
+    --accent-nvidia: #76B900;
+    --accent-data: #00D9FF;
+    --accent-power: #FFB020;
+    --accent-coolant-supply: #3182F6;
+    --accent-coolant-return: #F05252;
+    --accent-management: #A78BFA;
+  }
+
+  * {
+    box-sizing: border-box;
+    border-color: #282B30;
+  }
+
+  html,
+  body,
+  #root {
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    padding: 0;
+    background-color: #08090B;
+    color: #F5F5F7;
+    font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    overflow: hidden;
+  }
+
+  .font-mono {
+    font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  }
+}
+
+/* Custom precision workstation scrollbars */
+::-webkit-scrollbar {
+  width: 5px;
+  height: 5px;
+}
+::-webkit-scrollbar-track {
+  background: #08090B;
+}
+::-webkit-scrollbar-thumb {
+  background: #282B30;
+  border-radius: 2px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #3d424a;
+}
+
+/* Range slider styling for exploded view & simulation */
+input[type='range'].cad-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  background: transparent;
+  cursor: pointer;
+}
+input[type='range'].cad-slider::-webkit-slider-runnable-track {
+  height: 3px;
+  background: #282B30;
+  border-radius: 1px;
+}
+input[type='range'].cad-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 12px;
+  height: 12px;
+  background: #F5F5F7;
+  border: 2px solid #76B900;
+  border-radius: 2px;
+  margin-top: -4.5px;
+  transition: transform 0.12s ease, background-color 0.12s ease;
+}
+input[type='range'].cad-slider::-webkit-slider-thumb:hover {
+  transform: scale(1.15);
+  background: #76B900;
+}
+
+/* React Flow custom dark workstation theme overrides */
+.react-flow__background {
+  background-color: #08090B !important;
+}
+.react-flow__controls {
+  background: #15171A !important;
+  border: 1px solid #282B30 !important;
+  border-radius: 4px !important;
+  box-shadow: none !important;
+}
+.react-flow__controls-button {
+  background: #15171A !important;
+  border-bottom: 1px solid #282B30 !important;
+  color: #92969E !important;
+  fill: #92969E !important;
+}
+.react-flow__controls-button:hover {
+  background: #1d2025 !important;
+  color: #F5F5F7 !important;
+  fill: #F5F5F7 !important;
+}
+.react-flow__minimap {
+  background: #101114 !important;
+  border: 1px solid #282B30 !important;
+  border-radius: 4px !important;
+}
+.react-flow__attribution {
+  display: none !important;
+}

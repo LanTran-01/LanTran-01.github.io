@@ -1,7 +1,7 @@
-explorer/node_modules/
-explorer/dist/
-explorer/.harness-shots/
-arcana/node_modules/
-arcana/dist/
-arcana/.shots/
+node_modules/
+dist/
 .DS_Store
+*.local
+.env
+.env.*
+npm-debug.log*
