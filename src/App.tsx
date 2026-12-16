@@ -8,12 +8,89 @@ import { CompanyZone } from './components/sections/CompanyZone';
 import { ContactZone } from './components/sections/ContactZone';
 import { ExperienceDetailDrawer } from './components/detail/ExperienceDetailDrawer';
 
+const WHEEL_COOLDOWN_MS = 520;
+const WHEEL_TAIL_INERTIA_WINDOW_MS = 380;
+const WHEEL_DELTA_THRESHOLD = 18;
+const WHEEL_ACCUM_RESET_MS = 140;
+const SCROLL_IDLE_SNAP_MS = 120;
+const PROGRAMMATIC_LOCK_MS = 900;
+const DESKTOP_BREAKPOINT_PX = 960;
+
+function hasUniformZoneHeights(container: HTMLElement): boolean {
+  const clientHeight = container.clientHeight;
+  if (clientHeight <= 0) return true;
+  return Math.abs(container.scrollHeight - NAV_ZONES.length * clientHeight) <= NAV_ZONES.length * 2;
+}
+
+function getZoneTargetTop(container: HTMLElement, index: number): number {
+  const clamped = Math.max(0, Math.min(NAV_ZONES.length - 1, index));
+  if (!hasUniformZoneHeights(container)) {
+    const el = document.getElementById(`zone-${NAV_ZONES[clamped].id}`);
+    if (el) return el.offsetTop;
+  }
+  return clamped * container.clientHeight;
+}
+
+function getDeterministicZoneIndex(container: HTMLElement): number {
+  const clientHeight = container.clientHeight;
+  if (clientHeight <= 0) return 0;
+
+  if (hasUniformZoneHeights(container)) {
+    const raw = Math.round(container.scrollTop / clientHeight);
+    return Math.max(0, Math.min(NAV_ZONES.length - 1, raw));
+  }
+
+  // Fallback for narrow viewports where a responsive section may exceed 100dvh
+  const viewportCenter = container.scrollTop + clientHeight * 0.5;
+  let bestIndex = 0;
+  let bestDist = Number.POSITIVE_INFINITY;
+
+  for (let i = 0; i < NAV_ZONES.length; i += 1) {
+    const el = document.getElementById(`zone-${NAV_ZONES[i].id}`);
+    if (!el) continue;
+    const top = el.offsetTop;
+    const bottom = top + el.offsetHeight;
+    if (viewportCenter >= top && viewportCenter < bottom) {
+      return i;
+    }
+    const center = top + el.offsetHeight * 0.5;
+    const dist = Math.abs(viewportCenter - center);
+    if (dist < bestDist) {
+      bestDist = dist;
+      bestIndex = i;
+    }
+  }
+
+  return bestIndex;
+}
+
 export default function App() {
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const [activeZone, setActiveZone] = useState<ZoneId>('hero');
   const [inspectingZoneId, setInspectingZoneId] = useState<ExperienceZone['id'] | null>(null);
   const [inspectMode, setInspectMode] = useState<InspectMode>('machine');
   const [activeHotspot, setActiveHotspot] = useState<HotspotInfo | null>(null);
+
+  const activeZoneRef = useRef<ZoneId>(activeZone);
+  activeZoneRef.current = activeZone;
+
+  const inspectingZoneIdRef = useRef<ExperienceZone['id'] | null>(inspectingZoneId);
+  inspectingZoneIdRef.current = inspectingZoneId;
+
+  const programmaticTargetRef = useRef<{
+    index: number;
+    targetTop: number;
+    expiresAt: number;
+  } | null>(null);
+
+  const lastWheelStepTimeRef = useRef(0);
+  const lastWheelStepDirRef = useRef(0);
+  const lastWheelEventTimeRef = useRef(0);
+  const lastWheelAbsDeltaRef = useRef(0);
+  const wheelDeltaAccumRef = useRef(0);
+  const wheelAccumResetTimerRef = useRef<number | null>(null);
+  const idleSnapTimerRef = useRef<number | null>(null);
+  const lastSafetySnapTopRef = useRef<number | null>(null);
 
   const inspectingZone = useMemo(
     () => EXPERIENCE_ZONES.find((z) => z.id === inspectingZoneId) ?? null,
@@ -25,105 +102,343 @@ export default function App() {
     [inspectingZoneId, activeZone]
   );
 
-  // Observe which full-screen snap zone is centered in the viewport
+  const commitActiveZone = useCallback((id: ZoneId) => {
+    if (activeZoneRef.current !== id) {
+      activeZoneRef.current = id;
+      setActiveZone(id);
+    }
+  }, []);
+
+  const scrollToZoneIndex = useCallback(
+    (index: number, instant = false) => {
+      const clamped = Math.max(0, Math.min(NAV_ZONES.length - 1, index));
+      const zone = NAV_ZONES[clamped];
+      const container = scrollContainerRef.current;
+
+      commitActiveZone(zone.id);
+      lastSafetySnapTopRef.current = null;
+
+      if (!container) return;
+
+      const targetTop = getZoneTargetTop(container, clamped);
+
+      if (instant) {
+        programmaticTargetRef.current = null;
+        container.scrollTo({ top: targetTop, behavior: 'instant' as ScrollBehavior });
+        return;
+      }
+
+      programmaticTargetRef.current = {
+        index: clamped,
+        targetTop,
+        expiresAt: performance.now() + PROGRAMMATIC_LOCK_MS,
+      };
+      container.scrollTo({ top: targetTop, behavior: 'smooth' });
+    },
+    [commitActiveZone]
+  );
+
+  const scrollToZone = useCallback(
+    (id: ZoneId) => {
+      const idx = NAV_ZONES.findIndex((z) => z.id === id);
+      if (idx >= 0) {
+        scrollToZoneIndex(idx, false);
+      }
+    },
+    [scrollToZoneIndex]
+  );
+
+  // Deterministic scroll-position tracking, desktop wheel-event zone stepper,
+  // scrollend + 120ms idle safety snap, and resize alignment.
   useEffect(() => {
     const container = scrollContainerRef.current;
     if (!container) return;
 
-    const sections = Array.from(container.querySelectorAll<HTMLElement>('.snap-zone'));
-    if (sections.length === 0) return;
+    const clearIdleSnapTimer = () => {
+      if (idleSnapTimerRef.current !== null) {
+        window.clearTimeout(idleSnapTimerRef.current);
+        idleSnapTimerRef.current = null;
+      }
+    };
 
-    const observer = new IntersectionObserver(
-      (entries) => {
-        let bestEntry: IntersectionObserverEntry | null = null;
-        for (const entry of entries) {
-          if (entry.isIntersecting) {
-            if (!bestEntry || entry.intersectionRatio > bestEntry.intersectionRatio) {
-              bestEntry = entry;
-            }
+    const finalizeSnap = () => {
+      clearIdleSnapTimer();
+      if (inspectingZoneIdRef.current) return;
+
+      programmaticTargetRef.current = null;
+
+      const idx = getDeterministicZoneIndex(container);
+      const zone = NAV_ZONES[idx];
+      commitActiveZone(zone.id);
+
+      const uniform = hasUniformZoneHeights(container);
+      const targetTop = getZoneTargetTop(container, idx);
+      const drift = Math.abs(container.scrollTop - targetTop);
+
+      if (uniform) {
+        if (drift > 2 && lastSafetySnapTopRef.current !== targetTop) {
+          lastSafetySnapTopRef.current = targetTop;
+          programmaticTargetRef.current = {
+            index: idx,
+            targetTop,
+            expiresAt: performance.now() + 450,
+          };
+          container.scrollTo({ top: targetTop, behavior: 'smooth' });
+        } else if (drift <= 2) {
+          lastSafetySnapTopRef.current = null;
+        }
+      } else {
+        const el = document.getElementById(`zone-${zone.id}`);
+        if (el) {
+          const secTop = el.offsetTop;
+          const secBottom = secTop + el.offsetHeight;
+          const viewTop = container.scrollTop;
+          const viewBottom = viewTop + container.clientHeight;
+          const straddlingBoundary = viewTop < secTop - 2 || viewBottom > secBottom + 2;
+          if (straddlingBoundary && drift > 2 && lastSafetySnapTopRef.current !== targetTop) {
+            lastSafetySnapTopRef.current = targetTop;
+            container.scrollTo({ top: targetTop, behavior: 'smooth' });
+          } else if (!straddlingBoundary) {
+            lastSafetySnapTopRef.current = null;
           }
         }
-        if (bestEntry) {
-          const id = bestEntry.target.id.replace('zone-', '') as ZoneId;
-          setActiveZone(id);
-        }
-      },
-      {
-        root: container,
-        threshold: [0.35, 0.55, 0.75],
       }
-    );
+    };
 
-    sections.forEach((sec) => observer.observe(sec));
-    return () => observer.disconnect();
-  }, []);
+    const onScroll = () => {
+      if (inspectingZoneIdRef.current) return;
 
-  const scrollToZone = useCallback((id: ZoneId) => {
-    const el = document.getElementById(`zone-${id}`);
-    if (el) {
-      el.scrollIntoView({ behavior: 'smooth', block: 'center' });
-    }
-    setActiveZone(id);
-  }, []);
+      const now = performance.now();
+      const target = programmaticTargetRef.current;
+
+      if (target && now < target.expiresAt) {
+        if (Math.abs(container.scrollTop - target.targetTop) <= 2) {
+          programmaticTargetRef.current = null;
+          lastSafetySnapTopRef.current = null;
+        }
+      } else {
+        programmaticTargetRef.current = null;
+        const idx = getDeterministicZoneIndex(container);
+        commitActiveZone(NAV_ZONES[idx].id);
+      }
+
+      clearIdleSnapTimer();
+      idleSnapTimerRef.current = window.setTimeout(finalizeSnap, SCROLL_IDLE_SNAP_MS);
+    };
+
+    const onScrollEnd = () => {
+      finalizeSnap();
+    };
+
+    const onUserScrollStart = () => {
+      programmaticTargetRef.current = null;
+      lastSafetySnapTopRef.current = null;
+    };
+
+    const onWheel = (e: WheelEvent) => {
+      if (inspectingZoneIdRef.current) return;
+      if (e.ctrlKey || e.metaKey) return;
+      if (Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
+      if (window.innerWidth <= DESKTOP_BREAKPOINT_PX || !hasUniformZoneHeights(container)) {
+        return;
+      }
+
+      e.preventDefault();
+
+      const now = performance.now();
+      let delta = e.deltaY;
+      if (e.deltaMode === 1) delta *= 32;
+      else if (e.deltaMode === 2) delta *= container.clientHeight;
+
+      const absDelta = Math.abs(delta);
+      const dtSinceLastEvent = now - lastWheelEventTimeRef.current;
+      const prevAbsDelta = lastWheelAbsDeltaRef.current;
+      lastWheelEventTimeRef.current = now;
+      lastWheelAbsDeltaRef.current = absDelta;
+
+      if (absDelta < 1) return;
+
+      // Absorb trackpad momentum during cooldown so a single gesture steps cleanly by one zone
+      if (now - lastWheelStepTimeRef.current < WHEEL_COOLDOWN_MS) {
+        wheelDeltaAccumRef.current = 0;
+        return;
+      }
+
+      // Suppress decaying tail inertia from a long trackpad flick immediately after cooldown
+      const isDecayingTailInertia =
+        Math.sign(delta) === lastWheelStepDirRef.current &&
+        dtSinceLastEvent < 75 &&
+        absDelta <= prevAbsDelta * 1.15 &&
+        absDelta < 30 &&
+        now - lastWheelStepTimeRef.current < WHEEL_COOLDOWN_MS + WHEEL_TAIL_INERTIA_WINDOW_MS;
+      if (isDecayingTailInertia) {
+        wheelDeltaAccumRef.current = 0;
+        return;
+      }
+
+      if (
+        wheelDeltaAccumRef.current !== 0 &&
+        Math.sign(wheelDeltaAccumRef.current) !== Math.sign(delta)
+      ) {
+        wheelDeltaAccumRef.current = 0;
+      }
+
+      wheelDeltaAccumRef.current += delta;
+
+      if (wheelAccumResetTimerRef.current !== null) {
+        window.clearTimeout(wheelAccumResetTimerRef.current);
+      }
+      wheelAccumResetTimerRef.current = window.setTimeout(() => {
+        wheelDeltaAccumRef.current = 0;
+        wheelAccumResetTimerRef.current = null;
+      }, WHEEL_ACCUM_RESET_MS);
+
+      if (Math.abs(wheelDeltaAccumRef.current) < WHEEL_DELTA_THRESHOLD) {
+        return;
+      }
+
+      const direction = wheelDeltaAccumRef.current > 0 ? 1 : -1;
+      wheelDeltaAccumRef.current = 0;
+
+      const currentIdx = NAV_ZONES.findIndex((z) => z.id === activeZoneRef.current);
+      const baseIdx = currentIdx >= 0 ? currentIdx : getDeterministicZoneIndex(container);
+      const nextIdx = Math.max(0, Math.min(NAV_ZONES.length - 1, baseIdx + direction));
+
+      if (nextIdx === baseIdx) {
+        const boundaryTop = getZoneTargetTop(container, baseIdx);
+        if (Math.abs(container.scrollTop - boundaryTop) > 2) {
+          container.scrollTo({ top: boundaryTop, behavior: 'smooth' });
+        }
+        return;
+      }
+
+      lastWheelStepTimeRef.current = now;
+      lastWheelStepDirRef.current = direction;
+      scrollToZoneIndex(nextIdx, false);
+    };
+
+    let resizeRafId: number | null = null;
+    const onResize = () => {
+      if (resizeRafId !== null) {
+        window.cancelAnimationFrame(resizeRafId);
+      }
+      resizeRafId = window.requestAnimationFrame(() => {
+        resizeRafId = null;
+        const idx = NAV_ZONES.findIndex((z) => z.id === activeZoneRef.current);
+        if (idx >= 0) {
+          const targetTop = getZoneTargetTop(container, idx);
+          container.scrollTo({ top: targetTop, behavior: 'instant' as ScrollBehavior });
+        }
+      });
+    };
+
+    // Sync initial active zone on mount in case browser restored scrollTop
+    const initialIdx = getDeterministicZoneIndex(container);
+    commitActiveZone(NAV_ZONES[initialIdx].id);
+
+    container.addEventListener('scroll', onScroll, { passive: true });
+    container.addEventListener('scrollend', onScrollEnd, { passive: true });
+    container.addEventListener('wheel', onWheel, { passive: false });
+    container.addEventListener('pointerdown', onUserScrollStart, { passive: true });
+    container.addEventListener('touchstart', onUserScrollStart, { passive: true });
+    window.addEventListener('resize', onResize, { passive: true });
+
+    return () => {
+      container.removeEventListener('scroll', onScroll);
+      container.removeEventListener('scrollend', onScrollEnd);
+      container.removeEventListener('wheel', onWheel);
+      container.removeEventListener('pointerdown', onUserScrollStart);
+      container.removeEventListener('touchstart', onUserScrollStart);
+      window.removeEventListener('resize', onResize);
+      clearIdleSnapTimer();
+      if (wheelAccumResetTimerRef.current !== null) {
+        window.clearTimeout(wheelAccumResetTimerRef.current);
+        wheelAccumResetTimerRef.current = null;
+      }
+      if (resizeRafId !== null) {
+        window.cancelAnimationFrame(resizeRafId);
+      }
+    };
+  }, [commitActiveZone, scrollToZoneIndex]);
 
   const handleOpenInspect = useCallback(
     (zoneId: ExperienceZone['id'], mode: InspectMode = 'chip') => {
       setInspectingZoneId(zoneId);
       setInspectMode(mode);
       setActiveHotspot(null);
-      if (activeZone !== zoneId) {
-        setActiveZone(zoneId);
-        const el = document.getElementById(`zone-${zoneId}`);
-        if (el) {
-          el.scrollIntoView({ behavior: 'instant' as ScrollBehavior, block: 'center' });
+      if (activeZoneRef.current !== zoneId) {
+        const idx = NAV_ZONES.findIndex((z) => z.id === zoneId);
+        if (idx >= 0) {
+          scrollToZoneIndex(idx, true);
         }
       }
     },
-    [activeZone]
+    [scrollToZoneIndex]
   );
 
   const handleCloseInspect = useCallback(() => {
     setInspectingZoneId(null);
     setActiveHotspot(null);
-  }, []);
-
-  const handleSwitchInspectZone = useCallback((zoneId: ExperienceZone['id']) => {
-    setInspectingZoneId(zoneId);
-    setInspectMode('chip');
-    setActiveHotspot(null);
-    setActiveZone(zoneId);
-    const el = document.getElementById(`zone-${zoneId}`);
-    if (el) {
-      el.scrollIntoView({ behavior: 'instant' as ScrollBehavior, block: 'center' });
+    const container = scrollContainerRef.current;
+    if (container) {
+      const idx = NAV_ZONES.findIndex((z) => z.id === activeZoneRef.current);
+      if (idx >= 0) {
+        const targetTop = getZoneTargetTop(container, idx);
+        container.scrollTo({ top: targetTop, behavior: 'instant' as ScrollBehavior });
+      }
     }
   }, []);
+
+  const handleSwitchInspectZone = useCallback(
+    (zoneId: ExperienceZone['id']) => {
+      setInspectingZoneId(zoneId);
+      setInspectMode('chip');
+      setActiveHotspot(null);
+      const idx = NAV_ZONES.findIndex((z) => z.id === zoneId);
+      if (idx >= 0) {
+        scrollToZoneIndex(idx, true);
+      }
+    },
+    [scrollToZoneIndex]
+  );
 
   // Keyboard navigation: Escape closes inspect mode; ArrowUp/ArrowDown steps between snap zones
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && inspectingZoneId) {
+      if (e.key === 'Escape' && inspectingZoneIdRef.current) {
         handleCloseInspect();
         return;
       }
-      if (inspectingZoneId) return;
+      if (inspectingZoneIdRef.current) return;
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+
+      const idx = NAV_ZONES.findIndex((z) => z.id === activeZoneRef.current);
 
       if (e.key === 'ArrowDown' || e.key === 'PageDown') {
-        const idx = NAV_ZONES.findIndex((z) => z.id === activeZone);
         if (idx >= 0 && idx < NAV_ZONES.length - 1) {
           e.preventDefault();
-          scrollToZone(NAV_ZONES[idx + 1].id);
+          scrollToZoneIndex(idx + 1, false);
         }
       } else if (e.key === 'ArrowUp' || e.key === 'PageUp') {
-        const idx = NAV_ZONES.findIndex((z) => z.id === activeZone);
         if (idx > 0) {
           e.preventDefault();
-          scrollToZone(NAV_ZONES[idx - 1].id);
+          scrollToZoneIndex(idx - 1, false);
+        }
+      } else if (e.key === 'Home') {
+        if (idx > 0) {
+          e.preventDefault();
+          scrollToZoneIndex(0, false);
+        }
+      } else if (e.key === 'End') {
+        if (idx >= 0 && idx < NAV_ZONES.length - 1) {
+          e.preventDefault();
+          scrollToZoneIndex(NAV_ZONES.length - 1, false);
         }
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [activeZone, inspectingZoneId, handleCloseInspect, scrollToZone]);
+  }, [handleCloseInspect, scrollToZoneIndex]);
 
   return (
     <div
@@ -165,6 +480,7 @@ export default function App() {
       <main
         ref={scrollContainerRef}
         className={`snap-scroller ${inspectingZone ? 'snap-scroller--locked' : ''}`}
+        data-active-zone={activeZone}
       >
         <HeroZone isActive={activeZone === 'hero'} onJumpTo={scrollToZone} />
 

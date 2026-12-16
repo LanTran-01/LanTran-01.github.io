@@ -43,7 +43,8 @@ export function KonicaMinoltaMfp3D({ visible, inspecting, inspectMode, onSelect 
 
     if (mfpRef.current) {
       const targetS = showMfp ? (inspecting ? (isExploded ? 0.78 : 0.94) : 0.98) : 0.001;
-      const s = THREE.MathUtils.damp(mfpRef.current.scale.x, targetS, 9, dt);
+      const mfpDamp = showMfp ? 9 : 18;
+      const s = THREE.MathUtils.damp(mfpRef.current.scale.x, targetS, mfpDamp, dt);
       mfpRef.current.scale.setScalar(s);
       mfpRef.current.visible = s > 0.015;
 
@@ -71,10 +72,11 @@ export function KonicaMinoltaMfp3D({ visible, inspecting, inspectMode, onSelect 
       trayRef.current.position.z = THREE.MathUtils.damp(trayRef.current.position.z, isExploded ? 0.24 : 0, 8, dt);
     }
 
-    // Ultra-Detailed Dual-OS Controller Board — HIDDEN in main view, revealed on expand
+    // Ultra-Detailed 4A + 2R + AON Controller Board — HIDDEN in main view, revealed on expand
     if (chipRef.current) {
       const targetS = showChip ? (inspectMode === 'chip' ? 1.02 : 0.68) : 0.001;
-      const s = THREE.MathUtils.damp(chipRef.current.scale.x, targetS, 9, dt);
+      const chipDamp = showChip ? 9 : 18;
+      const s = THREE.MathUtils.damp(chipRef.current.scale.x, targetS, chipDamp, dt);
       chipRef.current.scale.setScalar(s);
       chipRef.current.visible = s > 0.015;
 
@@ -127,7 +129,11 @@ export function KonicaMinoltaMfp3D({ visible, inspecting, inspectMode, onSelect 
             </mesh>
             <mesh position={[0.42, 0, 0.548]}>
               <boxGeometry args={[0.055, 0.015, 0.01]} />
-              <meshStandardMaterial color="#007EC5" emissive="#007EC5" emissiveIntensity={1.1} />
+              <meshStandardMaterial
+                color={idx === 3 ? '#F37021' : '#007EC5'}
+                emissive={idx === 3 ? '#F37021' : '#007EC5'}
+                emissiveIntensity={1.25}
+              />
             </mesh>
           </group>
         ))}
@@ -149,9 +155,14 @@ export function KonicaMinoltaMfp3D({ visible, inspecting, inspectMode, onSelect 
           <boxGeometry args={[0.42, 0.01, 0.52]} />
           <meshStandardMaterial color="#FFFFFF" roughness={0.35} />
         </mesh>
-        <mesh position={[0.12, 0.54, 0.05]}>
-          <boxGeometry args={[0.72, 0.014, 0.04]} />
-          <meshStandardMaterial color="#38BDF8" emissive="#007EC5" emissiveIntensity={1.6} />
+        {/* Dual-tone Output Bay LED Lightbar: Konica Cyan + FPT Orange Status Accent */}
+        <mesh position={[0.04, 0.54, 0.05]}>
+          <boxGeometry args={[0.52, 0.014, 0.04]} />
+          <meshStandardMaterial color="#38BDF8" emissive="#007EC5" emissiveIntensity={1.5} />
+        </mesh>
+        <mesh position={[0.39, 0.54, 0.05]}>
+          <boxGeometry args={[0.14, 0.014, 0.04]} />
+          <meshStandardMaterial color="#FF944D" emissive="#F37021" emissiveIntensity={1.65} />
         </mesh>
 
         {/* Crisp White Scanner Deck & Animated Cyan Scan Bar */}
@@ -179,9 +190,14 @@ export function KonicaMinoltaMfp3D({ visible, inspecting, inspectMode, onSelect 
               <boxGeometry args={[0.56, 0.04, 0.78]} />
               <meshStandardMaterial color="#E2E8F0" metalness={0.15} roughness={0.38} />
             </mesh>
-            <mesh position={[0, -0.02, 0.515]}>
-              <boxGeometry args={[1.12, 0.024, 0.012]} />
-              <meshStandardMaterial color="#007EC5" emissive="#007EC5" emissiveIntensity={0.7} />
+            {/* Konica Minolta Blue ADF Front Trim + FPT Orange Status Indicator */}
+            <mesh position={[-0.08, -0.02, 0.515]}>
+              <boxGeometry args={[0.92, 0.024, 0.012]} />
+              <meshStandardMaterial color="#007EC5" emissive="#007EC5" emissiveIntensity={0.75} />
+            </mesh>
+            <mesh position={[0.47, -0.02, 0.516]}>
+              <boxGeometry args={[0.14, 0.024, 0.012]} />
+              <meshStandardMaterial color="#F37021" emissive="#F37021" emissiveIntensity={1.25} />
             </mesh>
           </group>
         </group>
@@ -194,28 +210,36 @@ export function KonicaMinoltaMfp3D({ visible, inspecting, inspectMode, onSelect 
           </mesh>
           <mesh position={[0, 0, 0.024]}>
             <boxGeometry args={[0.49, 0.29, 0.006]} />
-            <meshStandardMaterial color="#0A2540" emissive="#007EC5" emissiveIntensity={0.85} roughness={0.15} />
+            <meshStandardMaterial color="#0A2540" emissive="#007EC5" emissiveIntensity={0.78} roughness={0.15} />
           </mesh>
           {[-0.14, 0, 0.14].map((xTile, idx) => (
             <mesh key={idx} position={[xTile, 0.02, 0.029]}>
               <boxGeometry args={[0.1, 0.11, 0.004]} />
               <meshStandardMaterial
-                color={idx === 1 ? '#F37021' : '#38BDF8'}
-                emissive={idx === 1 ? '#F37021' : '#38BDF8'}
-                emissiveIntensity={0.95}
+                color={idx === 1 ? '#F37021' : idx === 2 ? '#FF944D' : '#38BDF8'}
+                emissive={idx === 1 ? '#F37021' : idx === 2 ? '#F37021' : '#38BDF8'}
+                emissiveIntensity={idx === 1 ? 1.25 : 0.9}
               />
             </mesh>
           ))}
         </group>
 
-        {/* Side Embedded Controller Bay Glow */}
+        {/* Side Embedded Controller Bay Glow (Harmonized FPT Orange + Konica Blue) */}
         <mesh position={[-0.6, -0.15, -0.12]}>
           <boxGeometry args={[0.025, 0.54, 0.56]} />
-          <meshStandardMaterial color="#07192E" emissive="#007EC5" emissiveIntensity={0.55} metalness={0.85} roughness={0.2} />
+          <meshStandardMaterial color="#0D1829" emissive="#F37021" emissiveIntensity={0.42} metalness={0.85} roughness={0.2} />
+        </mesh>
+        <mesh position={[-0.614, 0.04, -0.12]}>
+          <boxGeometry args={[0.008, 0.03, 0.44]} />
+          <meshStandardMaterial color="#F37021" emissive="#F37021" emissiveIntensity={1.5} />
+        </mesh>
+        <mesh position={[-0.614, -0.34, -0.12]}>
+          <boxGeometry args={[0.008, 0.03, 0.44]} />
+          <meshStandardMaterial color="#38BDF8" emissive="#007EC5" emissiveIntensity={1.35} />
         </mesh>
       </group>
 
-      {/* 2. ULTRA-DETAILED DUAL-OS MFP CONTROLLER BOARD (REVEALED ON EXPAND) */}
+      {/* 2. ULTRA-DETAILED 4A + 2R + AON MFP CONTROLLER BOARD (REVEALED ON EXPAND) */}
       <group ref={chipRef} scale={0.001} visible={false}>
         <BizhubControllerBoard3D />
       </group>

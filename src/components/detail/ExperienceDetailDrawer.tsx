@@ -209,7 +209,10 @@ export const ExperienceDetailDrawer: React.FC<ExperienceDetailDrawerProps> = ({
                 <p>{zone.companyBrief}</p>
                 {zone.outsourcingPartner && (
                   <div className="brief-partner-note">
-                    <strong>Engagement Structure:</strong> Delivered via{' '}
+                    <strong>
+                      {zone.id === 'korotu' ? 'Capstone Partnership:' : 'Client Engagement:'}
+                    </strong>{' '}
+                    {zone.id === 'korotu' ? 'Prototype built at ' : 'Embedded engineering for '}
                     <span>{zone.outsourcingPartner.name}</span> ({zone.outsourcingPartner.roleNote})
                   </div>
                 )}

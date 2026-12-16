@@ -11,6 +11,8 @@ interface LogoProps {
  * crafted specifically for each company's authentic visual identity.
  */
 export const CompanyLogo: React.FC<LogoProps> = ({ id, compact = false }) => {
+  const uid = React.useId().replace(/:/g, '');
+
   if (id === 'viettel') {
     return (
       <div className={`brand-lockup ${compact ? 'brand-lockup--compact' : ''}`}>
@@ -44,39 +46,119 @@ export const CompanyLogo: React.FC<LogoProps> = ({ id, compact = false }) => {
   }
 
   if (id === 'renesas') {
+    const bvGradId = `bvGoldGrad-${uid}`;
     return (
       <div className={`brand-lockup ${compact ? 'brand-lockup--compact' : ''}`}>
-        <div className="brand-primary-group">
+        {/* BIG PRIMARY EMPLOYER: BAN VIEN CORPORATION (Golden Yellow) */}
+        <div className="brand-primary-row" style={{ gap: compact ? 10 : 12 }}>
           <svg
-            viewBox="0 0 206 36"
-            className="brand-svg brand-svg--renesas"
-            aria-label="Renesas Electronics"
+            viewBox="0 0 44 44"
+            style={{
+              width: compact ? 32 : 40,
+              height: compact ? 32 : 40,
+              flexShrink: 0,
+              filter: 'drop-shadow(0 0 10px rgba(245, 184, 0, 0.35))',
+            }}
+            aria-label="Ban Vien Corporation"
           >
-            {/* Geometric Renesas corporate wordmark */}
-            <rect x="0" y="30" width="206" height="2.4" fill="#4C7EFF" opacity="0.85" />
+            <defs>
+              <linearGradient id={bvGradId} x1="0%" y1="0%" x2="100%" y2="100%">
+                <stop offset="0%" stopColor="#FDE047" />
+                <stop offset="52%" stopColor="#F5B800" />
+                <stop offset="100%" stopColor="#CA8A04" />
+              </linearGradient>
+            </defs>
+            {/* Geometric Golden Yellow Hexagon Emblem */}
+            <polygon
+              points="22,2 40,12 40,32 22,42 4,32 4,12"
+              fill={`url(#${bvGradId})`}
+              stroke="#FEF08A"
+              strokeWidth="1.4"
+            />
+            <polygon
+              points="22,5.5 36.8,13.8 36.8,30.2 22,38.5 7.2,30.2 7.2,13.8"
+              fill="#151003"
+            />
+            {/* Bold Geometric BV Monogram */}
             <text
-              x="0"
-              y="25"
-              fill="#FFFFFF"
+              x="22"
+              y="28.5"
+              textAnchor="middle"
+              fill="#FACC15"
               fontFamily="'Space Grotesk', sans-serif"
-              fontWeight="700"
-              fontSize="27"
-              letterSpacing="4.6"
+              fontWeight="800"
+              fontSize="18.5"
+              letterSpacing="-0.8"
             >
-              RENESAS
+              BV
             </text>
           </svg>
-          <span className="brand-sub-meta">DESIGN VIETNAM (RVC)</span>
+          <div className="brand-sub" style={{ gap: 2 }}>
+            <span
+              style={{
+                fontFamily: "var(--font-display, 'Space Grotesk', sans-serif)",
+                fontSize: compact ? '18px' : '23px',
+                fontWeight: 800,
+                letterSpacing: '0.09em',
+                lineHeight: 1.05,
+                color: '#FACC15',
+                textShadow: '0 0 18px rgba(245, 184, 0, 0.28)',
+              }}
+            >
+              BAN VIEN
+            </span>
+            <span
+              className="brand-sub-meta"
+              style={{
+                color: 'rgba(254, 240, 138, 0.88)',
+                letterSpacing: '0.2em',
+                fontWeight: 600,
+              }}
+            >
+              CORPORATION
+            </span>
+          </div>
         </div>
-        <div className="brand-divider" style={{ background: 'rgba(76, 126, 255, 0.45)' }} />
+
+        <div className="brand-divider" style={{ background: 'rgba(245, 184, 0, 0.5)' }} />
+
+        {/* SECONDARY CLIENT LOCKUP: OUTSOURCING FOR RENESAS */}
         <div className="partner-lockup">
-          <span className="partner-tag">VIA OUTSOURCING PARTNER</span>
-          <div className="partner-badge">
-            <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
-              <polygon points="12,2 22,7.5 22,16.5 12,22 2,16.5 2,7.5" fill="none" stroke="#38BDF8" strokeWidth="2" />
-              <path d="M8 9.5h5.2a2.2 2.2 0 0 1 0 4.4H8V9.5zm0 4.4h5.8a2.3 2.3 0 0 1 0 4.6H8v-4.6z" fill="#38BDF8" opacity="0.9" />
-            </svg>
-            <span>Ban Vien Corp</span>
+          <span className="partner-tag" style={{ color: 'rgba(253, 224, 71, 0.72)' }}>
+            OUTSOURCING FOR
+          </span>
+          <div className="partner-badge" style={{ gap: 8 }}>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
+              <svg
+                viewBox="0 0 132 19"
+                width={compact ? 86 : 104}
+                height={compact ? 12 : 15}
+                aria-label="Renesas Design Vietnam"
+              >
+                <text
+                  x="0"
+                  y="14"
+                  fill="#FFFFFF"
+                  fontFamily="'Space Grotesk', sans-serif"
+                  fontWeight="700"
+                  fontSize="15.5"
+                  letterSpacing="2.8"
+                >
+                  RENESAS
+                </text>
+                <rect x="0" y="16.8" width="128" height="2" fill="#4C7EFF" />
+              </svg>
+              <span
+                style={{
+                  fontFamily: 'var(--font-mono)',
+                  fontSize: '8.5px',
+                  letterSpacing: '0.11em',
+                  color: 'rgba(147, 197, 253, 0.85)',
+                }}
+              >
+                DESIGN VIETNAM · RVC
+              </span>
+            </div>
           </div>
         </div>
       </div>
@@ -84,50 +166,110 @@ export const CompanyLogo: React.FC<LogoProps> = ({ id, compact = false }) => {
   }
 
   if (id === 'konicaminolta') {
+    const kmGradId = `kmGlobeGrad-${uid}`;
+    const kmClipId = `kmCircleClip-${uid}`;
     return (
       <div className={`brand-lockup ${compact ? 'brand-lockup--compact' : ''}`}>
-        <div className="brand-primary-row">
-          {/* Iconic Konica Minolta Blue Globe Mark with 5 white light-wave lines */}
+        {/* BIG PRIMARY EMPLOYER: FPT SOFTWARE (Signature Orange + Tri-Color Bars) */}
+        <div className="brand-primary-row" style={{ gap: compact ? 10 : 12 }}>
           <svg
-            viewBox="0 0 44 44"
-            className="brand-globe"
-            aria-hidden="true"
+            viewBox="0 0 64 38"
+            style={{
+              height: compact ? 30 : 38,
+              width: 'auto',
+              flexShrink: 0,
+              filter: 'drop-shadow(0 0 12px rgba(243, 112, 33, 0.35))',
+            }}
+            aria-label="FPT Software"
           >
-            <defs>
-              <linearGradient id="kmGlobeGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-                <stop offset="0%" stopColor="#1CA3EC" />
-                <stop offset="55%" stopColor="#007EC5" />
-                <stop offset="100%" stopColor="#004E8C" />
-              </linearGradient>
-              <clipPath id="kmCircleClip">
-                <circle cx="22" cy="22" r="20" />
-              </clipPath>
-            </defs>
-            <circle cx="22" cy="22" r="20" fill="url(#kmGlobeGrad)" />
-            <g clipPath="url(#kmCircleClip)" fill="#FFFFFF">
-              <rect x="0" y="10.2" width="44" height="1.5" opacity="0.92" />
-              <rect x="0" y="15.0" width="44" height="1.9" opacity="0.95" />
-              <rect x="0" y="20.4" width="44" height="2.4" />
-              <rect x="0" y="26.4" width="44" height="2.7" />
-              <rect x="0" y="32.6" width="44" height="2.9" opacity="0.96" />
-            </g>
+            {/* Authentic FPT tri-color slanted geometric bars: Blue, Orange, Green */}
+            <polygon points="3,34 12,4 26,4 17,34" fill="#034EA2" />
+            <polygon points="21,34 30,4 44,4 35,34" fill="#F37021" />
+            <polygon points="39,34 48,4 62,4 53,34" fill="#51B848" />
+            {/* Crisp micro specular highlights along top bevels */}
+            <polygon points="12,4 26,4 25,7 11,7" fill="#FFFFFF" opacity="0.28" />
+            <polygon points="30,4 44,4 43,7 29,7" fill="#FFFFFF" opacity="0.32" />
+            <polygon points="48,4 62,4 61,7 47,7" fill="#FFFFFF" opacity="0.28" />
           </svg>
-          <div className="brand-sub">
-            <span className="brand-km-wordmark">KONICA MINOLTA</span>
-            <span className="brand-sub-meta">SOLUTION LAB VIETNAM</span>
+          <div className="brand-sub" style={{ gap: 2 }}>
+            <span
+              style={{
+                fontFamily: "var(--font-display, 'Space Grotesk', sans-serif)",
+                fontSize: compact ? '18px' : '22.5px',
+                fontWeight: 800,
+                letterSpacing: '0.07em',
+                lineHeight: 1.05,
+                color: '#FFFFFF',
+              }}
+            >
+              <span style={{ color: '#F37021', textShadow: '0 0 18px rgba(243, 112, 33, 0.4)' }}>
+                FPT
+              </span>{' '}
+              SOFTWARE
+            </span>
+            <span
+              className="brand-sub-meta"
+              style={{
+                color: 'rgba(255, 180, 128, 0.88)',
+                letterSpacing: '0.16em',
+                fontWeight: 600,
+              }}
+            >
+              EMBEDDED ENGINEERING · HANOI
+            </span>
           </div>
         </div>
-        <div className="brand-divider" style={{ background: 'rgba(0, 126, 197, 0.45)' }} />
+
+        <div className="brand-divider" style={{ background: 'rgba(243, 112, 33, 0.52)' }} />
+
+        {/* SECONDARY CLIENT LOCKUP: OUTSOURCING FOR KONICA MINOLTA */}
         <div className="partner-lockup">
-          <span className="partner-tag">JOINT VENTURE · VIA</span>
-          <div className="partner-badge">
-            {/* Authentic FPT tri-color geometric mark: Blue, Orange, Green */}
-            <svg viewBox="0 0 36 16" width="28" height="13" aria-hidden="true">
-              <polygon points="3,14 7,2 14,2 10,14" fill="#034EA2" />
-              <polygon points="13,14 17,2 24,2 20,14" fill="#F37021" />
-              <polygon points="23,14 27,2 34,2 30,14" fill="#51B848" />
+          <span className="partner-tag" style={{ color: 'rgba(255, 148, 77, 0.78)' }}>
+            OUTSOURCING FOR
+          </span>
+          <div className="partner-badge" style={{ gap: 7 }}>
+            {/* Iconic Konica Minolta Blue Globe Mark with 5 white light-wave stripes */}
+            <svg
+              viewBox="0 0 44 44"
+              width={compact ? 18 : 22}
+              height={compact ? 18 : 22}
+              style={{ flexShrink: 0 }}
+              aria-hidden="true"
+            >
+              <defs>
+                <linearGradient id={kmGradId} x1="0%" y1="0%" x2="100%" y2="100%">
+                  <stop offset="0%" stopColor="#1CA3EC" />
+                  <stop offset="55%" stopColor="#007EC5" />
+                  <stop offset="100%" stopColor="#004E8C" />
+                </linearGradient>
+                <clipPath id={kmClipId}>
+                  <circle cx="22" cy="22" r="20" />
+                </clipPath>
+              </defs>
+              <circle cx="22" cy="22" r="20" fill={`url(#${kmGradId})`} />
+              <g clipPath={`url(#${kmClipId})`} fill="#FFFFFF">
+                <rect x="0" y="10.2" width="44" height="1.5" opacity="0.92" />
+                <rect x="0" y="15.0" width="44" height="1.9" opacity="0.95" />
+                <rect x="0" y="20.4" width="44" height="2.4" />
+                <rect x="0" y="26.4" width="44" height="2.7" />
+                <rect x="0" y="32.6" width="44" height="2.9" opacity="0.96" />
+              </g>
             </svg>
-            <span>FPT Software</span>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
+              <span style={{ fontSize: compact ? '11.5px' : '12.5px', fontWeight: 700, letterSpacing: '0.04em', color: '#FFFFFF' }}>
+                Konica Minolta
+              </span>
+              <span
+                style={{
+                  fontFamily: 'var(--font-mono)',
+                  fontSize: '8.5px',
+                  letterSpacing: '0.1em',
+                  color: 'rgba(125, 211, 252, 0.85)',
+                }}
+              >
+                SOLUTION LAB VIETNAM
+              </span>
+            </div>
           </div>
         </div>
       </div>

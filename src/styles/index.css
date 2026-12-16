@@ -370,6 +370,7 @@ a {
   height: 100dvh;
   overflow-y: auto;
   overflow-x: hidden;
+  overscroll-behavior-y: none;
   scroll-snap-type: y mandatory;
   scroll-behavior: smooth;
   scrollbar-width: none;
@@ -395,6 +396,30 @@ a {
   align-items: center;
   justify-content: center;
   padding: 84px 72px 52px 56px;
+  /* Hide non-active zone editorial & stage captions cleanly so text of Zone A
+     can never visually pair with the 3D scene of Zone B */
+  opacity: 0;
+  pointer-events: none;
+  user-select: none;
+  transition: opacity 0.22s var(--ease-apple);
+  will-change: opacity;
+}
+
+.snap-scroller[data-active-zone='hero'] :where(#zone-hero),
+.snap-scroller[data-active-zone='viettel'] :where(#zone-viettel),
+.snap-scroller[data-active-zone='renesas'] :where(#zone-renesas),
+.snap-scroller[data-active-zone='konicaminolta'] :where(#zone-konicaminolta),
+.snap-scroller[data-active-zone='korotu'] :where(#zone-korotu),
+.snap-scroller[data-active-zone='ubc'] :where(#zone-ubc),
+.snap-scroller[data-active-zone='contact'] :where(#zone-contact) {
+  opacity: 1;
+  pointer-events: auto;
+  user-select: auto;
+  transition: opacity 0.34s var(--ease-apple) 0.04s;
+}
+
+.snap-scroller.snap-scroller--locked .snap-zone {
+  pointer-events: none;
 }
 
 .zone-inner {

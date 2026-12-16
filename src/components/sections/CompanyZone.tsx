@@ -83,6 +83,7 @@ export const CompanyZone: React.FC<CompanyZoneProps> = ({
               id={`inspect-machine-${zone.id}`}
               type="button"
               className="btn-primary"
+              style={zone.id === 'renesas' ? { color: '#0B0D12' } : undefined}
               onClick={() => onInspect(zone.id, 'chip')}
             >
               <Cpu size={16} aria-hidden="true" />
