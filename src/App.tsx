@@ -1,190 +1,197 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { TopNavBar } from './components/layout/TopNavBar';
-import { CinematicIntroOverlay } from './components/layout/CinematicIntroOverlay';
-import { HardwareExplorerTree } from './components/explorer/HardwareExplorerTree';
-import { ComponentInspector } from './components/inspector/ComponentInspector';
-import { ViewportCanvas } from './components/three/ViewportCanvas';
-import { ViewportHudControls } from './components/controls/ViewportHudControls';
-import { TopologyGraph } from './components/topology/TopologyGraph';
-import { useExplorerStore } from './store/useExplorerStore';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { EXPERIENCE_ZONES, NAV_ZONES, getThemeForZone } from './data/portfolioData';
+import type { ExperienceZone, HotspotInfo, InspectMode, ZoneId } from './types/portfolio';
+import { SceneStage3D } from './components/three/SceneStage3D';
+import { NavigationChrome } from './components/sections/NavigationChrome';
+import { HeroZone } from './components/sections/HeroZone';
+import { CompanyZone } from './components/sections/CompanyZone';
+import { ContactZone } from './components/sections/ContactZone';
+import { ExperienceDetailDrawer } from './components/detail/ExperienceDetailDrawer';
 
 export default function App() {
-  const workspaceLayout = useExplorerStore((s) => s.workspaceLayout);
-  const leftSidebarOpen = useExplorerStore((s) => s.leftSidebarOpen);
-  const rightSidebarOpen = useExplorerStore((s) => s.rightSidebarOpen);
-  const leftSidebarWidth = useExplorerStore((s) => s.leftSidebarWidth);
-  const rightSidebarWidth = useExplorerStore((s) => s.rightSidebarWidth);
-  const setLeftSidebarWidth = useExplorerStore((s) => s.setLeftSidebarWidth);
-  const setRightSidebarWidth = useExplorerStore((s) => s.setRightSidebarWidth);
-  const setLeftSidebarOpen = useExplorerStore((s) => s.setLeftSidebarOpen);
-  const setRightSidebarOpen = useExplorerStore((s) => s.setRightSidebarOpen);
-  const focusedModuleId = useExplorerStore((s) => s.focusedModuleId);
-  const isolatedId = useExplorerStore((s) => s.isolatedId);
-  const exitFocusedView = useExplorerStore((s) => s.exitFocusedView);
-  const toggleIsolate = useExplorerStore((s) => s.toggleIsolate);
+  const scrollContainerRef = useRef<HTMLDivElement>(null);
+  const [activeZone, setActiveZone] = useState<ZoneId>('hero');
+  const [inspectingZoneId, setInspectingZoneId] = useState<ExperienceZone['id'] | null>(null);
+  const [inspectMode, setInspectMode] = useState<InspectMode>('machine');
+  const [activeHotspot, setActiveHotspot] = useState<HotspotInfo | null>(null);
 
-  const [splitRatio, setSplitRatio] = useState(0.52);
-  const centerRef = useRef<HTMLDivElement>(null);
+  const inspectingZone = useMemo(
+    () => EXPERIENCE_ZONES.find((z) => z.id === inspectingZoneId) ?? null,
+    [inspectingZoneId]
+  );
 
-  // Auto-collapse sidebars on compact mobile viewports at initial mount
+  const currentTheme = useMemo(
+    () => getThemeForZone(inspectingZoneId ?? activeZone),
+    [inspectingZoneId, activeZone]
+  );
+
+  // Observe which full-screen snap zone is centered in the viewport
   useEffect(() => {
-    if (window.innerWidth < 1024) {
-      setLeftSidebarOpen(false);
-      setRightSidebarOpen(false);
-    }
-  }, [setLeftSidebarOpen, setRightSidebarOpen]);
+    const container = scrollContainerRef.current;
+    if (!container) return;
 
-  // Keyboard shortcuts: Escape returns to rack view, R resets camera
+    const sections = Array.from(container.querySelectorAll<HTMLElement>('.snap-zone'));
+    if (sections.length === 0) return;
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        let bestEntry: IntersectionObserverEntry | null = null;
+        for (const entry of entries) {
+          if (entry.isIntersecting) {
+            if (!bestEntry || entry.intersectionRatio > bestEntry.intersectionRatio) {
+              bestEntry = entry;
+            }
+          }
+        }
+        if (bestEntry) {
+          const id = bestEntry.target.id.replace('zone-', '') as ZoneId;
+          setActiveZone(id);
+        }
+      },
+      {
+        root: container,
+        threshold: [0.35, 0.55, 0.75],
+      }
+    );
+
+    sections.forEach((sec) => observer.observe(sec));
+    return () => observer.disconnect();
+  }, []);
+
+  const scrollToZone = useCallback((id: ZoneId) => {
+    const el = document.getElementById(`zone-${id}`);
+    if (el) {
+      el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+    setActiveZone(id);
+  }, []);
+
+  const handleOpenInspect = useCallback(
+    (zoneId: ExperienceZone['id'], mode: InspectMode = 'machine') => {
+      setInspectingZoneId(zoneId);
+      setInspectMode(mode);
+      setActiveHotspot(null);
+      setActiveZone(zoneId);
+      const el = document.getElementById(`zone-${zoneId}`);
+      if (el) {
+        el.scrollIntoView({ behavior: 'instant' as ScrollBehavior, block: 'center' });
+      }
+    },
+    []
+  );
+
+  const handleCloseInspect = useCallback(() => {
+    setInspectingZoneId(null);
+    setActiveHotspot(null);
+  }, []);
+
+  const handleSwitchInspectZone = useCallback((zoneId: ExperienceZone['id']) => {
+    setInspectingZoneId(zoneId);
+    setInspectMode('machine');
+    setActiveHotspot(null);
+    setActiveZone(zoneId);
+    const el = document.getElementById(`zone-${zoneId}`);
+    if (el) {
+      el.scrollIntoView({ behavior: 'instant' as ScrollBehavior, block: 'center' });
+    }
+  }, []);
+
+  // Keyboard navigation: Escape closes inspect mode; ArrowUp/ArrowDown steps between snap zones
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (
-        e.target instanceof HTMLInputElement ||
-        e.target instanceof HTMLTextAreaElement ||
-        e.target instanceof HTMLSelectElement
-      ) {
+      if (e.key === 'Escape' && inspectingZoneId) {
+        handleCloseInspect();
         return;
       }
-      if (e.key === 'Escape') {
-        if (focusedModuleId) exitFocusedView();
-        else if (isolatedId) toggleIsolate(isolatedId);
-      } else if (e.key.toLowerCase() === 'r') {
-        exitFocusedView();
+      if (inspectingZoneId) return;
+
+      if (e.key === 'ArrowDown' || e.key === 'PageDown') {
+        const idx = NAV_ZONES.findIndex((z) => z.id === activeZone);
+        if (idx >= 0 && idx < NAV_ZONES.length - 1) {
+          e.preventDefault();
+          scrollToZone(NAV_ZONES[idx + 1].id);
+        }
+      } else if (e.key === 'ArrowUp' || e.key === 'PageUp') {
+        const idx = NAV_ZONES.findIndex((z) => z.id === activeZone);
+        if (idx > 0) {
+          e.preventDefault();
+          scrollToZone(NAV_ZONES[idx - 1].id);
+        }
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [focusedModuleId, isolatedId, exitFocusedView, toggleIsolate]);
-
-  // Draggable sidebar resizers
-  const startLeftResize = useCallback(
-    (e: React.MouseEvent) => {
-      e.preventDefault();
-      const startX = e.clientX;
-      const startW = leftSidebarWidth;
-      const onMove = (ev: MouseEvent) => setLeftSidebarWidth(startW + (ev.clientX - startX));
-      const onUp = () => {
-        window.removeEventListener('mousemove', onMove);
-        window.removeEventListener('mouseup', onUp);
-      };
-      window.addEventListener('mousemove', onMove);
-      window.addEventListener('mouseup', onUp);
-    },
-    [leftSidebarWidth, setLeftSidebarWidth]
-  );
-
-  const startRightResize = useCallback(
-    (e: React.MouseEvent) => {
-      e.preventDefault();
-      const startX = e.clientX;
-      const startW = rightSidebarWidth;
-      const onMove = (ev: MouseEvent) => setRightSidebarWidth(startW - (ev.clientX - startX));
-      const onUp = () => {
-        window.removeEventListener('mousemove', onMove);
-        window.removeEventListener('mouseup', onUp);
-      };
-      window.addEventListener('mousemove', onMove);
-      window.addEventListener('mouseup', onUp);
-    },
-    [rightSidebarWidth, setRightSidebarWidth]
-  );
-
-  const startSplitResize = useCallback((e: React.MouseEvent) => {
-    e.preventDefault();
-    const container = centerRef.current;
-    if (!container) return;
-    const rect = container.getBoundingClientRect();
-    const onMove = (ev: MouseEvent) => {
-      const next = (ev.clientX - rect.left) / rect.width;
-      setSplitRatio(Math.max(0.28, Math.min(0.72, next)));
-    };
-    const onUp = () => {
-      window.removeEventListener('mousemove', onMove);
-      window.removeEventListener('mouseup', onUp);
-    };
-    window.addEventListener('mousemove', onMove);
-    window.addEventListener('mouseup', onUp);
-  }, []);
+  }, [activeZone, inspectingZoneId, handleCloseInspect, scrollToZone]);
 
   return (
-    <div className="flex h-screen w-screen flex-col overflow-hidden bg-[#08090B] text-[#F5F5F7]">
-      <TopNavBar />
+    <div
+      className="portfolio-shell"
+      style={
+        {
+          '--active-bg': currentTheme.bgBase,
+          '--active-glow': currentTheme.bgGlow,
+          '--active-primary': currentTheme.primary,
+          '--active-secondary': currentTheme.secondary,
+        } as React.CSSProperties
+      }
+    >
+      {/* Dynamic Atmospheric Brand Studio Backdrop */}
+      <div className="studio-backdrop" aria-hidden="true">
+        <div className="studio-radial-pool" />
+        <div className="studio-secondary-pool" />
+        <div className="studio-grain" />
+      </div>
 
-      {/* Main 3-Pane Workstation Body */}
-      <main className="relative flex min-h-0 flex-1 overflow-hidden">
-        {/* Left Sidebar — Rack Components */}
-        {leftSidebarOpen && (
-          <div
-            style={{ width: leftSidebarWidth }}
-            className="absolute inset-y-0 left-0 z-30 flex h-full shrink-0 lg:static"
-          >
-            <div className="h-full flex-1 overflow-hidden">
-              <HardwareExplorerTree />
-            </div>
-            <div
-              onMouseDown={startLeftResize}
-              className="hidden w-1 cursor-col-resize bg-transparent transition hover:bg-[#76B900]/60 lg:block"
-              title="Drag to resize Components Panel"
-            />
-          </div>
-        )}
+      {/* Persistent Hardware-Accelerated 3D Stage */}
+      <SceneStage3D
+        activeZone={activeZone}
+        inspectingZone={inspectingZone}
+        inspectMode={inspectMode}
+        activeHotspotId={activeHotspot?.id ?? null}
+        onSelectMachine={handleOpenInspect}
+        onSelectHotspot={setActiveHotspot}
+      />
 
-        {/* Center — 3D Viewport / Split Screen / Architecture Graph */}
-        <div ref={centerRef} className="relative flex min-w-0 flex-1 overflow-hidden">
-          {workspaceLayout === 'viewport' && (
-            <div className="relative h-full w-full">
-              <ViewportCanvas />
-              <ViewportHudControls />
-              <CinematicIntroOverlay />
-            </div>
-          )}
+      {/* Minimal Floating Top Chrome & Right Snap-Zone Rail */}
+      <NavigationChrome
+        activeZone={activeZone}
+        inspecting={Boolean(inspectingZone)}
+        onJumpTo={scrollToZone}
+      />
 
-          {workspaceLayout === 'topology' && (
-            <div className="relative h-full w-full">
-              <TopologyGraph />
-            </div>
-          )}
+      {/* Apple-Style Mandatory Vertical Scroll-Snap Chapters */}
+      <main
+        ref={scrollContainerRef}
+        className={`snap-scroller ${inspectingZone ? 'snap-scroller--locked' : ''}`}
+      >
+        <HeroZone isActive={activeZone === 'hero'} onJumpTo={scrollToZone} />
 
-          {workspaceLayout === 'split' && (
-            <div className="flex h-full w-full flex-col lg:flex-row">
-              <div
-                style={{ flexBasis: `${splitRatio * 100}%` }}
-                className="relative min-h-[45%] min-w-0 flex-1 lg:min-h-0 lg:flex-none"
-              >
-                <ViewportCanvas />
-                <ViewportHudControls />
-                <CinematicIntroOverlay />
-              </div>
+        {EXPERIENCE_ZONES.map((zone) => (
+          <CompanyZone
+            key={zone.id}
+            zone={zone}
+            isActive={activeZone === zone.id}
+            isInspectingAny={Boolean(inspectingZone)}
+            onInspect={handleOpenInspect}
+          />
+        ))}
 
-              <div
-                onMouseDown={startSplitResize}
-                className="hidden w-1 shrink-0 cursor-col-resize bg-[#282B30] transition hover:bg-[#76B900] lg:block"
-                title="Drag to resize split screen"
-              />
-
-              <div className="relative min-h-[45%] min-w-0 flex-1 border-t border-[#282B30] lg:min-h-0 lg:border-t-0">
-                <TopologyGraph />
-              </div>
-            </div>
-          )}
-        </div>
-
-        {/* Right Sidebar — Specs & Inspector */}
-        {rightSidebarOpen && (
-          <div
-            style={{ width: rightSidebarWidth }}
-            className="absolute inset-y-0 right-0 z-30 flex h-full shrink-0 lg:static"
-          >
-            <div
-              onMouseDown={startRightResize}
-              className="hidden w-1 cursor-col-resize bg-transparent transition hover:bg-[#76B900]/60 lg:block"
-              title="Drag to resize Specs Panel"
-            />
-            <div className="h-full flex-1 overflow-hidden">
-              <ComponentInspector />
-            </div>
-          </div>
-        )}
+        <ContactZone isActive={activeZone === 'contact'} onJumpTo={scrollToZone} />
       </main>
+
+      {/* Zoomed 3D Hardware + Engineering Dossier Overlay */}
+      <ExperienceDetailDrawer
+        zone={inspectingZone}
+        inspectMode={inspectMode}
+        activeHotspot={activeHotspot}
+        onChangeMode={(mode) => {
+          setInspectMode(mode);
+          setActiveHotspot(null);
+        }}
+        onClose={handleCloseInspect}
+        onSwitchZone={handleSwitchInspectZone}
+        onDismissHotspot={() => setActiveHotspot(null)}
+      />
     </div>
   );
 }

@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 
 export function useWebGLSupport(): boolean {
-  const [supported, setSupported] = useState<boolean>(true);
+  const [supported, setSupported] = useState(true);
 
   useEffect(() => {
     try {

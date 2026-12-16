@@ -1,4 +1,4 @@
-name: Deploy GB200 NVL72 Explorer to GitHub Pages
+name: Deploy Lan Tran Portfolio to GitHub Pages
 
 on:
   push:
