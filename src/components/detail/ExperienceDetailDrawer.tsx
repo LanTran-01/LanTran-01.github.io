@@ -84,17 +84,6 @@ export const ExperienceDetailDrawer: React.FC<ExperienceDetailDrawerProps> = ({
 
               <div className="hud-mode-switch" role="tablist" aria-label="3D inspection view">
                 <button
-                  id="mode-btn-machine"
-                  type="button"
-                  role="tab"
-                  aria-selected={inspectMode === 'machine'}
-                  className={`hud-mode-btn ${inspectMode === 'machine' ? 'hud-mode-btn--active' : ''}`}
-                  onClick={() => onChangeMode('machine')}
-                >
-                  <Box size={14} aria-hidden="true" />
-                  <span>Machine</span>
-                </button>
-                <button
                   id="mode-btn-chip"
                   type="button"
                   role="tab"
@@ -104,6 +93,17 @@ export const ExperienceDetailDrawer: React.FC<ExperienceDetailDrawerProps> = ({
                 >
                   <Cpu size={14} aria-hidden="true" />
                   <span>Silicon Chip</span>
+                </button>
+                <button
+                  id="mode-btn-machine"
+                  type="button"
+                  role="tab"
+                  aria-selected={inspectMode === 'machine'}
+                  className={`hud-mode-btn ${inspectMode === 'machine' ? 'hud-mode-btn--active' : ''}`}
+                  onClick={() => onChangeMode('machine')}
+                >
+                  <Box size={14} aria-hidden="true" />
+                  <span>Product</span>
                 </button>
                 <button
                   id="mode-btn-exploded"
@@ -125,10 +125,10 @@ export const ExperienceDetailDrawer: React.FC<ExperienceDetailDrawerProps> = ({
                   <motion.div
                     key={activeHotspot.id}
                     className="hotspot-callout"
-                    initial={{ opacity: 0, y: 12 }}
+                    initial={{ opacity: 0, y: 10 }}
                     animate={{ opacity: 1, y: 0 }}
-                    exit={{ opacity: 0, y: 8 }}
-                    transition={{ duration: 0.22 }}
+                    exit={{ opacity: 0, y: 6 }}
+                    transition={{ duration: 0.18 }}
                   >
                     <div className="hotspot-callout-head">
                       <span className="hotspot-callout-sub">{activeHotspot.subsystem}</span>
@@ -162,13 +162,13 @@ export const ExperienceDetailDrawer: React.FC<ExperienceDetailDrawerProps> = ({
             </div>
           </div>
 
-          {/* Right Sliding Engineering Dossier Panel */}
+          {/* Right Sliding Engineering Dossier Panel (GPU-accelerated slide) */}
           <motion.aside
             className="detail-dossier"
             initial={{ x: '100%' }}
             animate={{ x: 0 }}
             exit={{ x: '100%' }}
-            transition={{ duration: 0.45, ease: [0.22, 1, 0.36, 1] }}
+            transition={{ duration: 0.34, ease: [0.16, 1, 0.3, 1] }}
           >
             <div className="dossier-scroll">
               <div className="dossier-header">

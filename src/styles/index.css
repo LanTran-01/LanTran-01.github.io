@@ -129,12 +129,10 @@ a {
   z-index: 2;
   width: 100vw;
   height: 100dvh;
-  transition: width 0.55s var(--ease-apple);
 }
 
 .stage-canvas-wrap--inspecting {
   z-index: 32;
-  width: 50vw;
 }
 
 .webgl-fallback {
@@ -1152,11 +1150,12 @@ a {
   flex-direction: column;
   background: linear-gradient(
     180deg,
-    rgba(10, 12, 18, 0.92) 0%,
-    rgba(8, 10, 15, 0.96) 100%
+    rgba(10, 12, 18, 0.94) 0%,
+    rgba(8, 10, 15, 0.97) 100%
   );
   border-left: 1px solid var(--hairline);
-  backdrop-filter: blur(28px);
+  backdrop-filter: blur(14px);
+  will-change: transform;
 }
 
 .dossier-scroll {

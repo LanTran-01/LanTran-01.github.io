@@ -83,9 +83,10 @@ export const CompanyZone: React.FC<CompanyZoneProps> = ({
               id={`inspect-machine-${zone.id}`}
               type="button"
               className="btn-primary"
-              onClick={() => onInspect(zone.id, 'machine')}
+              onClick={() => onInspect(zone.id, 'chip')}
             >
-              <span>Inspect Hardware &amp; Work</span>
+              <Cpu size={16} aria-hidden="true" />
+              <span>Zoom Into Silicon &amp; Work</span>
               <ArrowRight size={16} aria-hidden="true" />
             </button>
 
@@ -93,43 +94,43 @@ export const CompanyZone: React.FC<CompanyZoneProps> = ({
               id={`inspect-chip-${zone.id}`}
               type="button"
               className="btn-secondary"
-              onClick={() => onInspect(zone.id, 'chip')}
+              onClick={() => onInspect(zone.id, 'exploded')}
             >
-              <Cpu size={15} aria-hidden="true" />
-              <span>View Silicon: {zone.chipName}</span>
+              <Layers size={15} aria-hidden="true" />
+              <span>Exploded Hardware View</span>
             </button>
           </div>
         </motion.div>
 
-        {/* Right visual half — Interactive click target framing the live 3D machine + chip */}
+        {/* Right visual half — Interactive click target framing the live 3D product */}
         <motion.div
           className="zone-stage-spacer"
           initial={false}
           animate={{ opacity: isInspectingAny ? 0 : isActive ? 1 : 0 }}
-          transition={{ duration: 0.4 }}
+          transition={{ duration: 0.25 }}
         >
           <button
             id={`stage-hit-${zone.id}`}
             type="button"
             className="stage-hit-area"
-            aria-label={`Zoom into ${zone.machineName} and ${zone.chipName}`}
-            onClick={() => onInspect(zone.id, 'machine')}
+            aria-label={`Zoom inside ${zone.machineName} to inspect ${zone.chipName}`}
+            onClick={() => onInspect(zone.id, 'chip')}
           />
 
           <div className="stage-caption">
             <div className="stage-caption-header">
               <span className="stage-caption-kicker">
                 <Layers size={12} aria-hidden="true" />
-                INTERACTIVE 3D HARDWARE + SILICON
+                INTERACTIVE 3D HARDWARE STAGE
               </span>
               <button
                 id={`stage-zoom-${zone.id}`}
                 type="button"
                 className="stage-click-hint"
-                onClick={() => onInspect(zone.id, 'machine')}
+                onClick={() => onInspect(zone.id, 'chip')}
               >
                 <MousePointerClick size={13} aria-hidden="true" />
-                <span>Click model to zoom in</span>
+                <span>Click to reveal silicon</span>
               </button>
             </div>
             <div className="stage-caption-grid">
@@ -139,7 +140,7 @@ export const CompanyZone: React.FC<CompanyZoneProps> = ({
                 onClick={() => onInspect(zone.id, 'machine')}
                 style={{ textAlign: 'left' }}
               >
-                <span className="stage-mini-label">SYSTEM</span>
+                <span className="stage-mini-label">DEPLOYED SYSTEM</span>
                 <span className="stage-caption-title">{zone.machineName}</span>
               </button>
               <button
@@ -148,7 +149,7 @@ export const CompanyZone: React.FC<CompanyZoneProps> = ({
                 onClick={() => onInspect(zone.id, 'chip')}
                 style={{ textAlign: 'left' }}
               >
-                <span className="stage-mini-label">EMBEDDED SILICON</span>
+                <span className="stage-mini-label">INSIDE · EMBEDDED SILICON</span>
                 <span className="stage-caption-title">{zone.chipName}</span>
               </button>
             </div>

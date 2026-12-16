@@ -67,17 +67,19 @@ export default function App() {
   }, []);
 
   const handleOpenInspect = useCallback(
-    (zoneId: ExperienceZone['id'], mode: InspectMode = 'machine') => {
+    (zoneId: ExperienceZone['id'], mode: InspectMode = 'chip') => {
       setInspectingZoneId(zoneId);
       setInspectMode(mode);
       setActiveHotspot(null);
-      setActiveZone(zoneId);
-      const el = document.getElementById(`zone-${zoneId}`);
-      if (el) {
-        el.scrollIntoView({ behavior: 'instant' as ScrollBehavior, block: 'center' });
+      if (activeZone !== zoneId) {
+        setActiveZone(zoneId);
+        const el = document.getElementById(`zone-${zoneId}`);
+        if (el) {
+          el.scrollIntoView({ behavior: 'instant' as ScrollBehavior, block: 'center' });
+        }
       }
     },
-    []
+    [activeZone]
   );
 
   const handleCloseInspect = useCallback(() => {
@@ -87,7 +89,7 @@ export default function App() {
 
   const handleSwitchInspectZone = useCallback((zoneId: ExperienceZone['id']) => {
     setInspectingZoneId(zoneId);
-    setInspectMode('machine');
+    setInspectMode('chip');
     setActiveHotspot(null);
     setActiveZone(zoneId);
     const el = document.getElementById(`zone-${zoneId}`);

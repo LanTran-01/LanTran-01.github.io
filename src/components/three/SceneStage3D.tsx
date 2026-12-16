@@ -37,29 +37,36 @@ function DynamicStudioLights({ activeZone }: { activeZone: ZoneId }) {
     targetFill.set(theme.lightFill);
     targetKey.set(theme.lightKey);
 
-    if (rimLightRef.current) rimLightRef.current.color.lerp(targetRim, dt * 4);
-    if (fillLightRef.current) fillLightRef.current.color.lerp(targetFill, dt * 4);
-    if (keyLightRef.current) keyLightRef.current.color.lerp(targetKey, dt * 4);
+    const alpha = 1 - Math.exp(-6 * dt);
+    if (rimLightRef.current) rimLightRef.current.color.lerp(targetRim, alpha);
+    if (fillLightRef.current) fillLightRef.current.color.lerp(targetFill, alpha);
+    if (keyLightRef.current) keyLightRef.current.color.lerp(targetKey, alpha);
   });
 
   return (
     <>
-      <ambientLight intensity={0.48} />
-      <hemisphereLight args={['#dce6f7', '#0a0d14', 0.65]} />
+      <ambientLight intensity={0.54} />
+      <hemisphereLight args={['#e2ecff', '#0b0f18', 0.72]} />
       <directionalLight
         ref={keyLightRef}
-        position={[4.5, 5.5, 4.8]}
-        intensity={2.1}
+        position={[4.2, 5.8, 4.6]}
+        intensity={2.25}
         castShadow
         shadow-mapSize-width={1024}
         shadow-mapSize-height={1024}
       />
-      <directionalLight ref={rimLightRef} position={[-4.8, 2.6, -4.2]} intensity={2.4} />
-      <directionalLight ref={fillLightRef} position={[3.2, -2.0, -3.5]} intensity={1.1} />
+      <directionalLight ref={rimLightRef} position={[-4.8, 2.8, -4.2]} intensity={2.4} />
+      <directionalLight ref={fillLightRef} position={[3.2, -1.8, -3.4]} intensity={1.15} />
     </>
   );
 }
 
+/**
+ * Zero-reflow camera & frustum offset controller:
+ * Keeps the WebGL canvas permanently at 100vw x 100dvh (zero GPU framebuffer resize stutter!)
+ * and smoothly glides the 3D subject between the right half (browse) and left half (inspect)
+ * via PerspectiveCamera.setViewOffset + frame-rate-independent damping.
+ */
 function StageCameraController({
   activeZone,
   inspecting,
@@ -71,9 +78,11 @@ function StageCameraController({
 }) {
   const { camera, size } = useThree();
   const controlsRef = useRef<OrbitControlsImpl>(null);
-  const targetPos = useRef(new THREE.Vector3(0, 0.45, 5.4));
-  const targetLook = useRef(new THREE.Vector3(-1.1, 0, 0));
-  const transitioningRef = useRef(false);
+  const targetPos = useRef(new THREE.Vector3(0.25, 0.55, 5.1));
+  const originVec = useMemo(() => new THREE.Vector3(0, 0, 0), []);
+  const viewOffsetX = useRef(0);
+  const viewOffsetY = useRef(0);
+  const userOrbitingRef = useRef(false);
   const prevStateKey = useRef('');
 
   const isMobile = size.width < 960;
@@ -82,53 +91,82 @@ function StageCameraController({
     const key = `${activeZone}-${inspecting}-${inspectMode}-${isMobile}`;
     if (key !== prevStateKey.current) {
       prevStateKey.current = key;
-      transitioningRef.current = true;
+      userOrbitingRef.current = false;
     }
   }, [activeZone, inspecting, inspectMode, isMobile]);
 
   useFrame((_, delta) => {
     const dt = Math.min(delta, 0.05);
+    const persp = camera as THREE.PerspectiveCamera;
 
+    // 1. Smoothly shift frustum offset so (0,0,0) centers cleanly in right half (browse) or left half (inspect)
+    let desiredOffX = 0;
+    let desiredOffY = 0;
+    if (isMobile) {
+      desiredOffX = 0;
+      desiredOffY = inspecting ? size.height * 0.24 : size.height * 0.16;
+    } else if (inspecting) {
+      // Shift subject cleanly into center of left 50% viewport
+      desiredOffX = size.width * 0.24;
+      desiredOffY = 0;
+    } else if (activeZone === 'contact') {
+      desiredOffX = 0;
+      desiredOffY = 0;
+    } else {
+      // Shift subject cleanly into right showcase stage during scroll-snap browse
+      desiredOffX = -size.width * 0.21;
+      desiredOffY = 0;
+    }
+
+    viewOffsetX.current = THREE.MathUtils.damp(viewOffsetX.current, desiredOffX, 9.5, dt);
+    viewOffsetY.current = THREE.MathUtils.damp(viewOffsetY.current, desiredOffY, 9.5, dt);
+
+    if (size.width > 0 && size.height > 0) {
+      persp.setViewOffset(
+        size.width,
+        size.height,
+        viewOffsetX.current,
+        viewOffsetY.current,
+        size.width,
+        size.height
+      );
+    }
+
+    // 2. Smoothly damp camera distance & elevation (zoom dive into chip on expand!)
     if (!inspecting) {
-      // Browse mode: frame 3D hero machine cleanly on the right side (desktop) or centered-top (mobile)
       if (activeZone === 'contact') {
         targetPos.current.set(0, 1.2, 7.6);
-        targetLook.current.set(0, 0, 0);
       } else if (isMobile) {
-        targetPos.current.set(0, 0.55, 6.2);
-        targetLook.current.set(0, 0.45, 0);
+        targetPos.current.set(0, 0.55, 6.0);
       } else if (activeZone === 'hero') {
-        targetPos.current.set(0.35, 0.65, 5.1);
-        targetLook.current.set(-1.05, 0.0, 0);
+        targetPos.current.set(0.35, 0.65, 5.0);
       } else {
-        targetPos.current.set(0.25, 0.48, 5.15);
-        targetLook.current.set(-1.12, -0.05, 0);
+        targetPos.current.set(0.2, 0.45, 4.95);
       }
 
-      camera.position.lerp(targetPos.current, dt * 4.2);
-      camera.lookAt(targetLook.current);
+      camera.position.x = THREE.MathUtils.damp(camera.position.x, targetPos.current.x, 8.5, dt);
+      camera.position.y = THREE.MathUtils.damp(camera.position.y, targetPos.current.y, 8.5, dt);
+      camera.position.z = THREE.MathUtils.damp(camera.position.z, targetPos.current.z, 8.5, dt);
+      camera.lookAt(originVec);
       if (controlsRef.current) {
-        controlsRef.current.target.lerp(targetLook.current, dt * 5);
+        controlsRef.current.target.copy(originVec);
       }
       return;
     }
 
-    // Inspect mode: zoom into hardware/silicon, centered inside the left half of the split viewport
-    const dist = inspectMode === 'chip' ? 3.55 : inspectMode === 'exploded' ? 4.65 : 4.1;
-    const elev = inspectMode === 'chip' ? 1.55 : 0.72;
-    const xLook = isMobile ? 0 : 0.15;
+    // Inspect mode target framing
+    const dist = inspectMode === 'chip' ? 3.45 : inspectMode === 'exploded' ? 4.6 : 4.0;
+    const elev = inspectMode === 'chip' ? 1.85 : 0.72;
+    const sideX = inspectMode === 'chip' ? 0.35 : 0.45;
+    targetPos.current.set(sideX, elev, dist);
 
-    targetPos.current.set(0.45, elev, dist);
-    targetLook.current.set(xLook, 0, 0);
-
-    if (transitioningRef.current) {
-      camera.position.lerp(targetPos.current, dt * 5.2);
+    if (!userOrbitingRef.current) {
+      camera.position.x = THREE.MathUtils.damp(camera.position.x, targetPos.current.x, 8.5, dt);
+      camera.position.y = THREE.MathUtils.damp(camera.position.y, targetPos.current.y, 8.5, dt);
+      camera.position.z = THREE.MathUtils.damp(camera.position.z, targetPos.current.z, 8.5, dt);
       if (controlsRef.current) {
-        controlsRef.current.target.lerp(targetLook.current, dt * 5.2);
+        controlsRef.current.target.lerp(originVec, 1 - Math.exp(-10 * dt));
         controlsRef.current.update();
-      }
-      if (camera.position.distanceTo(targetPos.current) < 0.08) {
-        transitioningRef.current = false;
       }
     }
   });
@@ -139,11 +177,11 @@ function StageCameraController({
       enabled={inspecting}
       enablePan={false}
       enableDamping
-      dampingFactor={0.07}
-      minDistance={2.2}
-      maxDistance={7.2}
+      dampingFactor={0.075}
+      minDistance={1.9}
+      maxDistance={6.8}
       onStart={() => {
-        transitioningRef.current = false;
+        userOrbitingRef.current = true;
       }}
     />
   );
@@ -231,22 +269,22 @@ export function SceneStage3D({
       <Canvas
         shadows
         dpr={[1, 2]}
-        camera={{ fov: 36, near: 0.1, far: 40, position: [0.35, 0.65, 5.1] }}
+        camera={{ fov: 36, near: 0.1, far: 40, position: [0.35, 0.65, 5.0] }}
         gl={{
           antialias: true,
           alpha: true,
           toneMapping: THREE.ACESFilmicToneMapping,
-          toneMappingExposure: 1.18,
+          toneMappingExposure: 1.2,
           powerPreference: 'high-performance',
         }}
       >
         <DynamicStudioLights activeZone={effectiveZone} />
 
-        {/* Procedural Studio Environment Reflections (No External HDRI Network Dependencies) */}
+        {/* Studio HDRI Reflections baked once for 60fps */}
         <Environment resolution={256} frames={1}>
           <Lightformer
             form="rect"
-            intensity={2.0}
+            intensity={2.1}
             position={[0, 5, 2]}
             scale={[7, 2.5, 1]}
             rotation={[Math.PI / 2, 0, 0]}
@@ -254,7 +292,7 @@ export function SceneStage3D({
           />
           <Lightformer
             form="rect"
-            intensity={1.3}
+            intensity={1.35}
             position={[-5, 2, 1]}
             scale={[4, 3, 1]}
             rotation={[0, Math.PI / 2, 0]}
@@ -262,7 +300,7 @@ export function SceneStage3D({
           />
           <Lightformer
             form="rect"
-            intensity={1.1}
+            intensity={1.15}
             position={[5, 2, -2]}
             scale={[4, 3, 1]}
             rotation={[0, -Math.PI / 2, 0]}
@@ -277,35 +315,35 @@ export function SceneStage3D({
             visible={effectiveZone === 'viettel'}
             inspecting={isInspecting && effectiveZone === 'viettel'}
             inspectMode={inspectMode}
-            onSelect={(m) => onSelectMachine('viettel', m)}
+            onSelect={(m) => onSelectMachine('viettel', m ?? 'chip')}
           />
 
           <RenesasAutomotive3D
             visible={effectiveZone === 'renesas'}
             inspecting={isInspecting && effectiveZone === 'renesas'}
             inspectMode={inspectMode}
-            onSelect={(m) => onSelectMachine('renesas', m)}
+            onSelect={(m) => onSelectMachine('renesas', m ?? 'chip')}
           />
 
           <KonicaMinoltaMfp3D
             visible={effectiveZone === 'konicaminolta'}
             inspecting={isInspecting && effectiveZone === 'konicaminolta'}
             inspectMode={inspectMode}
-            onSelect={(m) => onSelectMachine('konicaminolta', m)}
+            onSelect={(m) => onSelectMachine('konicaminolta', m ?? 'chip')}
           />
 
           <KorotuLidar3D
             visible={effectiveZone === 'korotu'}
             inspecting={isInspecting && effectiveZone === 'korotu'}
             inspectMode={inspectMode}
-            onSelect={(m) => onSelectMachine('korotu', m)}
+            onSelect={(m) => onSelectMachine('korotu', m ?? 'chip')}
           />
 
           <UbcFpga3D
             visible={effectiveZone === 'ubc'}
             inspecting={isInspecting && effectiveZone === 'ubc'}
             inspectMode={inspectMode}
-            onSelect={(m) => onSelectMachine('ubc', m)}
+            onSelect={(m) => onSelectMachine('ubc', m ?? 'chip')}
           />
 
           {inspectingZone && (
@@ -317,10 +355,12 @@ export function SceneStage3D({
             />
           )}
 
+          {/* Baked static ground shadow (frames={1}) prevents per-frame shadow blur stalls */}
           <ContactShadows
+            frames={1}
             position={[0, -1.32, 0]}
-            opacity={effectiveZone === 'contact' ? 0 : 0.45}
-            scale={7.5}
+            opacity={effectiveZone === 'contact' ? 0 : 0.36}
+            scale={7.2}
             blur={2.4}
             far={2.8}
             color="#000000"
