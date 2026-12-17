@@ -20,8 +20,8 @@ export const ZONE_TRACKS: Record<ZoneId, ZoneTrackMeta> = {
     bpm: 130,
   },
   viettel: {
-    title: 'Mach-4 Hardstyle',
-    mood: 'Raw Hardstyle',
+    title: 'Mach-4 Anthem',
+    mood: 'Hardstyle Hip-Hop',
     bpm: 150,
   },
   renesas: {
@@ -715,43 +715,58 @@ function playHardstyleKick(
 }
 
 /**
- * SOARING DETUNED HARDSTYLE SAWTOOTH WAR-HORN / SCREECH LEAD (VIETTEL zone signature):
- * 5 detuned hyper-saws + octave bite -> resonant sweeping filter -> hardstyle clip -> wide stereo.
+ * DARK CINEMATIC HIP-HOP BELL-KEYS / MELODIC TRAP LEAD (VIETTEL zone signature):
+ * Lush stereo dark-piano + glassy FM bell transient + warm lowpass bloom — zero harsh
+ * screech clipping so the melodic hip-hop hook sings cleanly over the pounding 150 BPM beat.
  */
-function playHardstyleScreechLead(
+function playViettelHipHopLead(
   ctx: AudioContext,
   dest: AudioNode,
-  res: SynthResources,
   midi: number,
   startTime: number,
   duration: number,
   gain: number,
   options?: {
     glideFromMidi?: number;
-    screech?: boolean;
+    bright?: boolean;
+    pan?: number;
   }
 ): void {
   const freq = midiToFreq(midi);
-  const fromFreq = options?.glideFromMidi !== undefined ? midiToFreq(options.glideFromMidi) : freq * 0.985;
-  const isScreech = options?.screech ?? false;
-  const release = 0.075;
+  const fromFreq =
+    options?.glideFromMidi !== undefined ? midiToFreq(options.glideFromMidi) : freq;
+  const bright = options?.bright ?? false;
+  const release = Math.max(0.16, duration * 0.55);
   const endTime = startTime + duration + release;
   const safeGain = Math.max(0.001, gain);
 
   const bus = ctx.createGain();
   bus.gain.value = 1;
 
-  const detunes = [-26, -12, 0, 12, 26];
-  for (let i = 0; i < detunes.length; i += 1) {
+  // Layer 1: Warm detuned triangle + soft sawbody (dark Metro Boomin / Drake keys body)
+  const bodySpecs: readonly { type: OscillatorType; detune: number; mult: number; vol: number; pan: number }[] = [
+    { type: 'triangle', detune: -5, mult: 1, vol: 0.52, pan: -0.28 },
+    { type: 'triangle', detune: 5, mult: 1, vol: 0.52, pan: 0.28 },
+    { type: 'sawtooth', detune: 0, mult: 1, vol: 0.2, pan: 0 },
+    { type: 'sine', detune: 2, mult: 0.5, vol: 0.26, pan: 0 }, // Warm sub-octave richness
+  ];
+
+  for (let i = 0; i < bodySpecs.length; i += 1) {
+    const spec = bodySpecs[i];
     const osc = ctx.createOscillator();
-    osc.type = 'sawtooth';
-    osc.detune.setValueAtTime(detunes[i], startTime);
-    osc.frequency.setValueAtTime(fromFreq, startTime);
-    osc.frequency.exponentialRampToValueAtTime(freq, startTime + Math.min(0.055, duration * 0.45));
+    osc.type = spec.type;
+    osc.detune.setValueAtTime(spec.detune, startTime);
+    osc.frequency.setValueAtTime(fromFreq * spec.mult, startTime);
+    if (options?.glideFromMidi !== undefined) {
+      osc.frequency.exponentialRampToValueAtTime(
+        freq * spec.mult,
+        startTime + Math.min(0.045, duration * 0.35)
+      );
+    }
 
     const vGain = ctx.createGain();
-    vGain.gain.value = 0.3;
-    const panner = createStereoPanner(ctx, ((i / (detunes.length - 1)) * 2 - 1) * 0.72);
+    vGain.gain.value = spec.vol;
+    const panner = createStereoPanner(ctx, clamp((options?.pan ?? 0) + spec.pan, -0.85, 0.85));
 
     osc.connect(vGain);
     vGain.connect(panner);
@@ -760,34 +775,119 @@ function playHardstyleScreechLead(
     osc.stop(endTime + 0.02);
   }
 
+  // Layer 2: Glassy hip-hop bell-chime transient (2x harmonic FM shimmer on attack)
+  const bellCarrier = ctx.createOscillator();
+  bellCarrier.type = 'sine';
+  bellCarrier.frequency.setValueAtTime(freq * 2, startTime);
+
+  const bellMod = ctx.createOscillator();
+  bellMod.type = 'sine';
+  bellMod.frequency.setValueAtTime(freq * 3, startTime);
+
+  const bellModDepth = ctx.createGain();
+  bellModDepth.gain.setValueAtTime(freq * (bright ? 1.15 : 0.72), startTime);
+  bellModDepth.gain.exponentialRampToValueAtTime(0.5, startTime + 0.14);
+
+  const bellEnv = ctx.createGain();
+  bellEnv.gain.setValueAtTime(0.0001, startTime);
+  bellEnv.gain.linearRampToValueAtTime(bright ? 0.3 : 0.2, startTime + 0.004);
+  bellEnv.gain.exponentialRampToValueAtTime(0.0001, startTime + Math.min(0.28, duration + 0.12));
+
+  bellMod.connect(bellModDepth);
+  bellModDepth.connect(bellCarrier.frequency);
+  bellCarrier.connect(bellEnv);
+  bellEnv.connect(bus);
+
+  bellCarrier.start(startTime);
+  bellMod.start(startTime);
+  bellCarrier.stop(endTime + 0.02);
+  bellMod.stop(endTime + 0.02);
+
+  // Smooth warm lowpass filter bloom (silky, zero harshness)
   const hpf = ctx.createBiquadFilter();
   hpf.type = 'highpass';
-  hpf.frequency.setValueAtTime(280, startTime);
+  hpf.frequency.setValueAtTime(220, startTime);
 
-  const filter = ctx.createBiquadFilter();
-  filter.type = isScreech ? 'bandpass' : 'lowpass';
-  filter.Q.value = isScreech ? 4.2 : 2.6;
-  filter.frequency.setValueAtTime(isScreech ? 2800 : 1900, startTime);
-  filter.frequency.exponentialRampToValueAtTime(isScreech ? 1350 : 6200, startTime + Math.min(0.11, duration * 0.55));
-  filter.frequency.exponentialRampToValueAtTime(isScreech ? 2400 : 3200, endTime);
+  const lpf = ctx.createBiquadFilter();
+  lpf.type = 'lowpass';
+  lpf.Q.value = 1.25;
+  lpf.frequency.setValueAtTime(bright ? 5200 : 3900, startTime);
+  lpf.frequency.exponentialRampToValueAtTime(bright ? 2100 : 1450, endTime);
 
-  const drive = ctx.createGain();
-  drive.gain.value = isScreech ? 2.1 : 1.55;
-
-  const shaper = ctx.createWaveShaper();
-  shaper.curve = res.hardstyleClipCurve;
-
+  // Expressive plucked-keys amplitude contour
   const env = ctx.createGain();
   env.gain.setValueAtTime(0.0001, startTime);
-  env.gain.linearRampToValueAtTime(safeGain, startTime + 0.008);
-  env.gain.setValueAtTime(safeGain * 0.9, startTime + duration);
+  env.gain.linearRampToValueAtTime(safeGain, startTime + 0.009);
+  env.gain.exponentialRampToValueAtTime(safeGain * 0.42, startTime + Math.max(0.08, duration * 0.72));
   env.gain.exponentialRampToValueAtTime(0.0001, endTime);
 
   bus.connect(hpf);
-  hpf.connect(filter);
-  filter.connect(drive);
-  drive.connect(shaper);
-  shaper.connect(env);
+  hpf.connect(lpf);
+  lpf.connect(env);
+  env.connect(dest);
+}
+
+/**
+ * WARM CINEMATIC HIP-HOP STRINGS / BRASS PAD (VIETTEL harmonic bed):
+ * Velvety low-passed stereo chord cushion that gives the E Minor hip-hop progression
+ * emotional depth beneath the pounding Hardstyle kick & bell-keys hook.
+ */
+function playViettelHipHopChordPad(
+  ctx: AudioContext,
+  dest: AudioNode,
+  notes: readonly number[],
+  startTime: number,
+  duration: number,
+  gain: number
+): void {
+  const endTime = startTime + duration + 0.24;
+  const safeGain = Math.max(0.001, gain);
+  const perNoteGain = 0.26 / Math.max(1, Math.sqrt(notes.length));
+
+  const bus = ctx.createGain();
+  bus.gain.value = 1;
+
+  for (let n = 0; n < notes.length; n += 1) {
+    const freq = midiToFreq(notes[n]);
+    const detunes = [-8, 8];
+    for (let d = 0; d < detunes.length; d += 1) {
+      const osc = ctx.createOscillator();
+      osc.type = d === 0 ? 'sawtooth' : 'triangle';
+      osc.frequency.setValueAtTime(freq, startTime);
+      osc.detune.setValueAtTime(detunes[d], startTime);
+
+      const vGain = ctx.createGain();
+      vGain.gain.value = perNoteGain;
+      const pan = createStereoPanner(ctx, d === 0 ? -0.45 : 0.45);
+
+      osc.connect(vGain);
+      vGain.connect(pan);
+      pan.connect(bus);
+      osc.start(startTime);
+      osc.stop(endTime + 0.02);
+    }
+  }
+
+  const hpf = ctx.createBiquadFilter();
+  hpf.type = 'highpass';
+  hpf.frequency.setValueAtTime(240, startTime);
+
+  const lpf = ctx.createBiquadFilter();
+  lpf.type = 'lowpass';
+  lpf.Q.value = 0.9;
+  lpf.frequency.setValueAtTime(780, startTime);
+  lpf.frequency.exponentialRampToValueAtTime(1650, startTime + Math.min(0.45, duration * 0.45));
+  lpf.frequency.exponentialRampToValueAtTime(920, endTime);
+
+  const env = ctx.createGain();
+  env.gain.setValueAtTime(0.0001, startTime);
+  env.gain.linearRampToValueAtTime(safeGain, startTime + 0.09);
+  env.gain.setValueAtTime(safeGain * 0.85, startTime + duration * 0.82);
+  env.gain.exponentialRampToValueAtTime(0.0001, endTime);
+
+  bus.connect(hpf);
+  hpf.connect(lpf);
+  lpf.connect(env);
   env.connect(dest);
 }
 
@@ -2537,104 +2637,154 @@ function scheduleZoneStep(
     }
 
     /* ------------------------------------------------------------------------
-       2. VIETTEL — "Mach-4 Hardstyle" (Raw Hardstyle, 150 BPM, E Phrygian)
-       ZERO cowbell! 100% high-velocity 150 BPM Hardstyle adrenaline:
-       pounding 4-on-the-floor distorted crunch-kick + reverse-bass, soaring
-       detuned sawtooth war-horn/screech lead in E Phrygian (E-F-G-A-B-C),
-       crisp military offbeat claps & laser target-lock synth fills!
+       2. VIETTEL — "Mach-4 Anthem" (Hardstyle Hip-Hop, 150 BPM, E Minor)
+       Keeps the exact pounding 150 BPM Viettel Hardstyle kick, reverse-bass,
+       military claps, and tactical FX — now paired with a silky, emotional
+       E Minor cinematic Hip-Hop bell-keys hook (Em -> Cmaj7 -> G/D -> Am/B7),
+       warm strings/brass chord bed, and crisp trap hi-hat bounce!
        ------------------------------------------------------------------------ */
     case 'viettel': {
       if (step === 0 && totalStep > 0) {
         playFxEvent(ctx, dest, res, time, 0.72, 0.2, 'crash');
       }
 
-      // Pounding 150 BPM Four-on-the-Floor Hardstyle Distorted Crunch-Kick + Reverse-Bass!
-      // Pitch-tuned bass tail follows E Phrygian progression (E -> F -> G/C -> E-D-C-B)
+      // Pounding 150 BPM Four-on-the-Floor Hardstyle Distorted Crunch-Kick + Reverse-Bass
+      // Tuned to the emotional E Minor hip-hop progression: Em -> Cmaj7 -> G / D -> Am / B7
       const tailNotesByBar: readonly (readonly number[])[] = [
-        [40, 40, 40, 41], // E2, E2, E2, F2
-        [41, 41, 43, 40], // F2, F2, G2, E2
-        [36, 36, 38, 38], // C2, C2, D2, D2
-        [40, 38, 36, 35], // E2, D2, C2, B1 (pounding turnaround!)
+        [40, 40, 40, 40], // E2 (Em)
+        [36, 36, 36, 36], // C2 (Cmaj7)
+        [43, 43, 38, 38], // G2 -> D2 (G -> D)
+        [33, 33, 35, 35], // A1 -> B1 (Am -> B7 turnaround!)
       ];
       if (stepInBar % 4 === 0) {
         const beatIdx = stepInBar / 4;
         const tailMidi = tailNotesByBar[bar][beatIdx];
         const isFinalRollBeat = bar === 3 && stepInBar === 12;
-        playHardstyleKick(ctx, dest, res, tailMidi, time, beatDur, 0.54, !isFinalRollBeat);
+        playHardstyleKick(ctx, dest, res, tailMidi, time, beatDur, 0.52, !isFinalRollBeat);
       } else if (bar === 3 && (stepInBar === 14 || stepInBar === 15)) {
-        // Brutal Hardstyle kick-roll slam into bar 1 drop!
-        playHardstyleKick(ctx, dest, res, 40, time, stepDur * 1.4, 0.46, false);
+        // Hardstyle kick-roll slam into bar 1 drop!
+        playHardstyleKick(ctx, dest, res, 40, time, stepDur * 1.4, 0.44, false);
       }
 
-      // Soaring Detuned Hardstyle Sawtooth War-Horn / Screech Lead (E Phrygian: E-F-G-A-B-C!)
-      const leadBarsA: readonly Record<number, { midi: number; dur: number; glideFrom?: number; screech?: boolean }>[] = [
+      // Warm Cinematic Hip-Hop Chord Pad Cushion (velvety harmony underneath the hook)
+      if (stepInBar === 0) {
+        const chordPads: readonly (readonly number[])[] = [
+          [52, 55, 59, 66], // Em9  (E3, G3, B3, F#4)
+          [48, 52, 55, 59], // Cmaj7 (C3, E3, G3, B3)
+          [55, 59, 62, 66], // Gmaj7 (G3, B3, D4, F#4)
+          [57, 60, 64, 67], // Am7   (A3, C4, E4, G4)
+        ];
+        playViettelHipHopChordPad(
+          ctx,
+          dest,
+          chordPads[bar],
+          time,
+          bar >= 2 ? stepDur * 7.6 : stepDur * 15.2,
+          0.16
+        );
+      } else if (stepInBar === 8 && bar === 2) {
+        // Dadd9 chord change on second half of bar 2
+        playViettelHipHopChordPad(ctx, dest, [50, 54, 57, 64], time, stepDur * 7.6, 0.16);
+      } else if (stepInBar === 8 && bar === 3) {
+        // B7sus4 -> B7 turnaround lift into Em!
+        playViettelHipHopChordPad(ctx, dest, [47, 54, 57, 63], time, stepDur * 7.4, 0.17);
+      }
+
+      // Catchy, Soulful E Minor Hip-Hop Bell-Keys Melody (syncopated trap bounce + call-and-response!)
+      const leadBarsA: readonly Record<
+        number,
+        { midi: number; dur: number; glideFrom?: number; bright?: boolean; pan?: number }
+      >[] = [
+        // Bar 0 (Em): iconic descending-then-bouncing hip-hop hook
         {
-          0: { midi: 76, dur: 2.8, screech: false }, // E5 war-horn
-          3: { midi: 77, dur: 2.8, glideFrom: 76 }, // F5 Phrygian half-step tension!
-          6: { midi: 76, dur: 1.8 },
-          8: { midi: 79, dur: 3.2, glideFrom: 76 }, // G5
-          12: { midi: 77, dur: 1.8, screech: true }, // F5 screech accent
-          14: { midi: 76, dur: 1.8, screech: true }, // E5
+          0: { midi: 83, dur: 2.8, bright: true, pan: -0.14 }, // B5
+          3: { midi: 79, dur: 2.6, pan: 0.12 }, // G5
+          6: { midi: 78, dur: 1.9, pan: -0.08 }, // F#5
+          8: { midi: 79, dur: 2.0, glideFrom: 78, bright: true, pan: 0.14 }, // G5 bounce
+          10: { midi: 83, dur: 2.2, bright: true, pan: -0.12 }, // B5 echo
+          12: { midi: 81, dur: 1.9, pan: 0.08 }, // A5
+          14: { midi: 79, dur: 1.8, pan: -0.1 }, // G5
         },
+        // Bar 1 (Cmaj7): emotional lift & dreamy major-7th pocket
         {
-          0: { midi: 77, dur: 3.2 }, // F5
-          4: { midi: 79, dur: 3.2, glideFrom: 77 }, // G5
-          8: { midi: 81, dur: 3.4, glideFrom: 79 }, // A5
-          12: { midi: 83, dur: 3.2, glideFrom: 81 }, // B5 soar!
+          0: { midi: 76, dur: 2.9, bright: true, pan: 0.1 }, // E5
+          3: { midi: 79, dur: 2.6, pan: -0.12 }, // G5
+          6: { midi: 83, dur: 2.4, glideFrom: 79, bright: true, pan: 0.16 }, // B5 (maj7 glow!)
+          9: { midi: 81, dur: 2.4, pan: -0.1 }, // A5
+          12: { midi: 79, dur: 2.1, pan: 0.12 }, // G5
+          14: { midi: 76, dur: 1.9, pan: -0.08 }, // E5
         },
+        // Bar 2 (G -> D): soaring hip-hop climax hook
         {
-          0: { midi: 84, dur: 2.8, glideFrom: 83 }, // C6 climax!
-          3: { midi: 83, dur: 2.6 }, // B5
-          6: { midi: 81, dur: 1.8 }, // A5
-          8: { midi: 79, dur: 3.4, glideFrom: 81 }, // G5
-          12: { midi: 77, dur: 1.8, screech: true }, // F5
-          14: { midi: 79, dur: 1.8, screech: true }, // G5
+          0: { midi: 86, dur: 2.9, glideFrom: 83, bright: true, pan: -0.15 }, // D6 soar!
+          3: { midi: 83, dur: 2.6, pan: 0.15 }, // B5
+          6: { midi: 79, dur: 2.0, pan: -0.1 }, // G5
+          8: { midi: 81, dur: 2.2, bright: true, pan: 0.12 }, // A5 (over D)
+          10: { midi: 83, dur: 2.1, pan: -0.14 }, // B5
+          12: { midi: 81, dur: 2.0, pan: 0.1 }, // A5
+          14: { midi: 78, dur: 2.0, bright: true, pan: -0.08 }, // F#5
         },
+        // Bar 3 (Am -> B7): smooth turnaround back into Bar 0
         {
-          0: { midi: 83, dur: 2.6, screech: true }, // B5 screech stabs
-          3: { midi: 81, dur: 2.4, screech: true }, // A5
-          6: { midi: 79, dur: 1.8, screech: true }, // G5
-          8: { midi: 77, dur: 2.8, glideFrom: 79, screech: true }, // F5 -> E5 dive!
-          11: { midi: 76, dur: 2.8, glideFrom: 77, screech: true },
+          0: { midi: 79, dur: 2.8, bright: true, pan: 0.12 }, // G5
+          3: { midi: 76, dur: 2.6, pan: -0.12 }, // E5
+          6: { midi: 78, dur: 2.0, pan: 0.08 }, // F#5
+          8: { midi: 83, dur: 2.4, glideFrom: 81, bright: true, pan: -0.14 }, // B5
+          11: { midi: 81, dur: 1.8, pan: 0.12 }, // A5
+          13: { midi: 79, dur: 1.6, pan: -0.08 }, // G5
+          14: { midi: 78, dur: 1.8, bright: true, pan: 0.14 }, // F#5 -> resolves to B5/E5!
         },
       ];
-      const leadBarsB: readonly Record<number, { midi: number; dur: number; glideFrom?: number; screech?: boolean }>[] = [
+      const leadBarsB: readonly Record<
+        number,
+        { midi: number; dur: number; glideFrom?: number; bright?: boolean; pan?: number }
+      >[] = [
+        // Bar 4 (Em): octave sparkle variation of the hook
         {
-          0: { midi: 76, dur: 1.8, screech: true },
-          2: { midi: 76, dur: 1.6, screech: true },
-          4: { midi: 77, dur: 2.6, glideFrom: 76 },
-          8: { midi: 83, dur: 3.4, glideFrom: 76 }, // E5 -> B5 war-horn leap!
-          12: { midi: 84, dur: 1.8, glideFrom: 83 }, // C6
-          14: { midi: 83, dur: 1.8 }, // B5
+          0: { midi: 88, dur: 2.6, glideFrom: 83, bright: true, pan: 0.16 }, // E6 shimmer!
+          3: { midi: 86, dur: 2.4, pan: -0.14 }, // D6
+          6: { midi: 83, dur: 2.0, pan: 0.1 }, // B5
+          8: { midi: 79, dur: 2.2, bright: true, pan: -0.12 }, // G5
+          10: { midi: 83, dur: 2.1, pan: 0.14 }, // B5
+          12: { midi: 81, dur: 1.9, pan: -0.1 }, // A5
+          14: { midi: 79, dur: 1.8, pan: 0.1 }, // G5
         },
+        // Bar 5 (Cmaj7): warm syncopated bounce
         {
-          0: { midi: 81, dur: 2.8 }, // A5
-          3: { midi: 79, dur: 2.6 }, // G5
-          6: { midi: 77, dur: 1.8 }, // F5
-          8: { midi: 76, dur: 3.4 }, // E5
-          12: { midi: 79, dur: 3.2, glideFrom: 76 }, // G5
+          0: { midi: 76, dur: 2.4, bright: true, pan: -0.12 }, // E5
+          2: { midi: 79, dur: 1.6, pan: 0.12 }, // G5 grace
+          4: { midi: 83, dur: 2.8, bright: true, pan: -0.15 }, // B5
+          8: { midi: 86, dur: 2.6, glideFrom: 83, bright: true, pan: 0.15 }, // D6 lift
+          11: { midi: 83, dur: 2.2, pan: -0.1 }, // B5
+          14: { midi: 79, dur: 1.9, pan: 0.12 }, // G5
         },
+        // Bar 6 (G -> D): soaring melody answer
         {
-          0: { midi: 84, dur: 3.4, glideFrom: 79 }, // C6
-          4: { midi: 83, dur: 2.8 }, // B5
-          8: { midi: 81, dur: 2.8, glideFrom: 83 }, // A5
-          12: { midi: 79, dur: 1.8, screech: true },
-          14: { midi: 77, dur: 1.8, screech: true },
+          0: { midi: 86, dur: 2.6, bright: true, pan: -0.16 }, // D6
+          3: { midi: 88, dur: 2.4, glideFrom: 86, bright: true, pan: 0.16 }, // E6 peak!
+          6: { midi: 86, dur: 2.0, pan: -0.1 }, // D6
+          8: { midi: 83, dur: 2.2, pan: 0.12 }, // B5
+          10: { midi: 81, dur: 2.0, pan: -0.12 }, // A5
+          12: { midi: 79, dur: 1.9, pan: 0.1 }, // G5
+          14: { midi: 78, dur: 2.0, bright: true, pan: -0.08 }, // F#5
         },
+        // Bar 7 (Am -> B7): hip-hop cascade leading back into Bar 0 drop
         {
-          0: { midi: 76, dur: 1.8, screech: true },
-          2: { midi: 77, dur: 1.8, screech: true },
-          4: { midi: 79, dur: 1.8, screech: true },
-          6: { midi: 81, dur: 1.8, screech: true },
-          8: { midi: 83, dur: 2.4, screech: true },
-          10: { midi: 84, dur: 2.4, glideFrom: 83, screech: true },
+          0: { midi: 81, dur: 2.4, bright: true, pan: 0.14 }, // A5
+          3: { midi: 79, dur: 2.2, pan: -0.14 }, // G5
+          6: { midi: 76, dur: 2.0, pan: 0.1 }, // E5
+          8: { midi: 78, dur: 2.2, bright: true, pan: -0.12 }, // F#5
+          10: { midi: 79, dur: 1.9, pan: 0.12 }, // G5
+          12: { midi: 81, dur: 1.9, pan: -0.1 }, // A5
+          14: { midi: 83, dur: 2.0, glideFrom: 81, bright: true, pan: 0.14 }, // B5 resolve!
         },
       ];
       const leadEv = (cycle === 0 ? leadBarsA : leadBarsB)[bar][stepInBar];
       if (leadEv) {
-        playHardstyleScreechLead(ctx, dest, res, leadEv.midi, time, stepDur * leadEv.dur, 0.24, {
+        playViettelHipHopLead(ctx, dest, leadEv.midi, time, stepDur * leadEv.dur, 0.34, {
           glideFromMidi: leadEv.glideFrom,
-          screech: leadEv.screech,
+          bright: leadEv.bright,
+          pan: leadEv.pan,
         });
       }
 
@@ -2646,22 +2796,33 @@ function scheduleZoneStep(
         playTrapClapSnare(ctx, dest, res, time, 0.24 + (stepInBar - 10) * 0.03, 'hardstyleClap');
       }
 
-      // 150 BPM Offbeat Slicing Hardstyle Open-Hat / Ride
-      if (stepInBar % 4 === 2) {
-        playHiHat(ctx, dest, res, time, 0.16, { open: true, freq: 9200, decay: 0.13, pan: stepInBar === 6 ? -0.26 : 0.26 });
-      } else if (stepInBar % 2 === 1 && bar % 2 === 1) {
-        playHiHat(ctx, dest, res, time, 0.065, { freq: 10600, decay: 0.022, pan: -0.2 });
+      // 150 BPM Offbeat Slicing Hats + Crisp Hip-Hop Trap Hat Rolls
+      if (bar === 1 && stepInBar === 14) {
+        playTrapHatRoll(ctx, dest, res, time, stepDur * 2, 4, 0.13);
+      } else if (bar === 3 && stepInBar === 12) {
+        playTrapHatRoll(ctx, dest, res, time, stepDur * 2, 4, 0.14);
+      } else if (stepInBar % 4 === 2) {
+        playHiHat(ctx, dest, res, time, 0.15, {
+          open: true,
+          freq: 9200,
+          decay: 0.12,
+          pan: stepInBar === 6 ? -0.26 : 0.26,
+        });
+      } else if (stepInBar % 2 === 0) {
+        playHiHat(ctx, dest, res, time, 0.075, { freq: 10400, decay: 0.024, pan: -0.18 });
+      } else if (stepInBar === 7 || stepInBar === 15) {
+        playHiHat(ctx, dest, res, time, 0.06, { freq: 11200, decay: 0.02, pan: 0.2 });
       }
 
       // Tactical Laser & Target-Lock Synth Fills!
       if (bar === 1 && stepInBar === 14) {
-        playFxEvent(ctx, dest, res, time, stepDur * 2.0, 0.15, 'targetLock');
+        playFxEvent(ctx, dest, res, time, stepDur * 2.0, 0.14, 'targetLock');
       }
       if (bar === 3 && stepInBar === 8) {
-        playFxEvent(ctx, dest, res, time, stepDur * 7.6, 0.21, 'riser');
+        playFxEvent(ctx, dest, res, time, stepDur * 7.6, 0.19, 'riser');
       }
       if (bar === 3 && stepInBar === 12) {
-        playFxEvent(ctx, dest, res, time, stepDur * 3.5, 0.22, 'laser');
+        playFxEvent(ctx, dest, res, time, stepDur * 3.5, 0.2, 'laser');
       }
       break;
     }
