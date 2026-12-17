@@ -189,12 +189,12 @@ const SUBSYSTEM_NODES: readonly SubsystemNodeSpec[] = [
     ],
   },
   {
-    id: 'de1-soc',
-    label: 'DE1-SoC',
+    id: 'ubc',
+    label: 'UBC',
     subLabel: '05 · M68K FPGA',
-    color: '#E2B857',
-    borderTint: 'rgba(226, 184, 87, 0.5)',
-    traceBaseColor: '#C8925A',
+    color: '#3B82F6',
+    borderTint: 'rgba(59, 130, 246, 0.52)',
+    traceBaseColor: '#78B7C9',
     threshold: 83,
     plateX: 16,
     plateY: 348,
@@ -442,7 +442,7 @@ export const BootLoaderScreen: React.FC<BootLoaderScreenProps> = ({ onComplete }
               className="bootloader-svg"
               viewBox="0 0 600 440"
               role="img"
-              aria-label="Animated silicon lithography die connecting copper and cyan circuit traces to VTX, BV R-CAR, FPT MFP, KOROTU, and DE1-SoC subsystems"
+              aria-label="Animated silicon lithography die connecting copper and cyan circuit traces to VTX, BV R-CAR, FPT MFP, KOROTU, and UBC subsystems"
             >
               <defs>
                 <linearGradient id="boot-die-substrate" x1="0%" y1="0%" x2="100%" y2="100%">
