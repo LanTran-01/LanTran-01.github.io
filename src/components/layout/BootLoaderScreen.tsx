@@ -1,7 +1,11 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { motion } from 'framer-motion';
 import { ArrowRight, Volume2, VolumeX } from 'lucide-react';
+import { zoneMusicEngine } from '../../audio/zoneMusicEngine';
 import '../../styles/bootloader.css';
+
+const subscribeBootAudio = (cb: () => void) => zoneMusicEngine.subscribe(cb);
+const getBootAudioSnapshot = () => zoneMusicEngine.getState();
 
 export interface BootLoaderScreenProps {
   onComplete: (withAudio: boolean) => void;
@@ -36,8 +40,8 @@ interface SubsystemNodeSpec {
   readonly viaPoints: ReadonlyArray<readonly [number, number]>;
 }
 
-const BOOT_DURATION_MS = 2300;
-const AUTO_ENTER_DURATION_MS = 1800;
+const BOOT_DURATION_MS = 1650;
+const AUTO_ENTER_DURATION_MS = 1100;
 const TICK_COUNT = 24;
 const NODE_PLATE_WIDTH = 146;
 
@@ -245,6 +249,11 @@ const DIE_PIN_OFFSETS = [-35, -25, -15, -5, 5, 15, 25, 35] as const;
 const PROGRESS_TICKS = Array.from({ length: TICK_COUNT }, (_, idx) => idx);
 
 export const BootLoaderScreen: React.FC<BootLoaderScreenProps> = ({ onComplete }) => {
+  const audioState = useSyncExternalStore(
+    subscribeBootAudio,
+    getBootAudioSnapshot,
+    getBootAudioSnapshot
+  );
   const [progress, setProgress] = useState(0);
   const [autoEnterFrac, setAutoEnterFrac] = useState(0);
   const [pauseAutoEnter, setPauseAutoEnter] = useState(false);
@@ -263,14 +272,14 @@ export const BootLoaderScreen: React.FC<BootLoaderScreenProps> = ({ onComplete }
     [onComplete]
   );
 
-  // Smooth rAF boot progression (0 -> 100 over ~2.3s)
+  // Smooth rAF boot progression (0 -> 100 over ~1.65s)
   useEffect(() => {
     const prefersReduced =
       typeof window !== 'undefined' &&
       window.matchMedia &&
       window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-    const duration = prefersReduced ? 650 : BOOT_DURATION_MS;
+    const duration = prefersReduced ? 550 : BOOT_DURATION_MS;
     const startTime = performance.now();
     let rafId = 0;
 
@@ -293,10 +302,13 @@ export const BootLoaderScreen: React.FC<BootLoaderScreenProps> = ({ onComplete }
   }, []);
 
   const isReady = progress >= 100;
+  const audioAlreadyActive = audioState.isPlaying && !audioState.isMuted;
 
-  // Automatic smooth fade-out countdown (~1.8s after reaching 100%)
+  // Auto-enter ONLY if browser already permitted AudioContext playback (e.g. autoplay allowed
+  // or user clicked during POST). Otherwise wait for 1 click/keypress so entering the site
+  // ALWAYS unlocks Web Audio synchronously and starts the soundtrack ON by default!
   useEffect(() => {
-    if (!isReady || completedRef.current) return;
+    if (!isReady || !audioAlreadyActive || completedRef.current) return;
 
     let rafId = 0;
     let lastTime = performance.now();
@@ -324,9 +336,9 @@ export const BootLoaderScreen: React.FC<BootLoaderScreenProps> = ({ onComplete }
     return () => {
       window.cancelAnimationFrame(rafId);
     };
-  }, [isReady, triggerComplete]);
+  }, [isReady, audioAlreadyActive, triggerComplete]);
 
-  // Keyboard launch & bypass: Enter / Space / Escape
+  // Keyboard launch & bypass: Enter / Space / Escape / ArrowDown
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (completedRef.current) return;
@@ -338,7 +350,7 @@ export const BootLoaderScreen: React.FC<BootLoaderScreenProps> = ({ onComplete }
         return;
       }
 
-      if (e.key === 'Enter' || e.key === ' ') {
+      if (e.key === 'Enter' || e.key === ' ' || e.key === 'ArrowDown') {
         if (e.target instanceof HTMLButtonElement) {
           return;
         }
@@ -938,12 +950,14 @@ export const BootLoaderScreen: React.FC<BootLoaderScreenProps> = ({ onComplete }
                       onClick={() => triggerComplete(true)}
                     >
                       <Volume2 size={15} aria-hidden="true" />
-                      <span>Enter With Audio</span>
-                      <span
-                        className="bootloader-enter-countdown-bar"
-                        style={{ width: `${Math.min(100, autoEnterFrac * 100)}%` }}
-                        aria-hidden="true"
-                      />
+                      <span>Launch Portfolio · Audio On</span>
+                      {audioAlreadyActive && (
+                        <span
+                          className="bootloader-enter-countdown-bar"
+                          style={{ width: `${Math.min(100, autoEnterFrac * 100)}%` }}
+                          aria-hidden="true"
+                        />
+                      )}
                     </button>
 
                     <button
@@ -957,21 +971,23 @@ export const BootLoaderScreen: React.FC<BootLoaderScreenProps> = ({ onComplete }
                       onBlur={() => setPauseAutoEnter(false)}
                     >
                       <VolumeX size={14} aria-hidden="true" />
-                      <span>Enter Muted</span>
+                      <span>Muted</span>
                     </button>
                   </div>
 
                   <div className="bootloader-hotkey-meta">
                     <span className="bootloader-kbd-group">
-                      <span>Press</span>
+                      <span>Click anywhere or press</span>
                       <kbd className="bootloader-kbd">ENTER</kbd>
-                      <span>or</span>
+                      <span>/</span>
                       <kbd className="bootloader-kbd">SPACE</kbd>
                     </span>
                     <span className="bootloader-auto-timer">
-                      {pauseAutoEnter
-                        ? 'Auto-enter paused'
-                        : `Auto-entering in ${remainingAutoSec}s`}
+                      {audioAlreadyActive
+                        ? pauseAutoEnter
+                          ? 'Auto-enter paused'
+                          : `Auto-entering in ${remainingAutoSec}s`
+                        : 'Soundtrack armed · Ready'}
                     </span>
                   </div>
                 </div>

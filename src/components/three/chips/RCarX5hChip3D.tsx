@@ -22,7 +22,7 @@ interface Props {
 }
 
 /**
- * ULTRA-DETAILED RENESAS AUTOMOTIVE SUPER-SOC EVALUATION / COMPUTE BOARD
+ * ULTRA-DETAILED RENESAS AUTOMOTIVE AUTOSAR SoC EVALUATION / COMPUTE BOARD
  * (Engineered via Ban Vien Corp for Renesas Design Vietnam)
  * - High-density automotive dark-navy/cobalt main carrier PCB with Ban Vien Yellow (#F5B800) & Renesas Cobalt (#2F409A) accents
  * - 3 DISTINCT MULTI-CHIP SOC PACKAGES MOUNTED ON THE CARRIER:
@@ -39,15 +39,15 @@ export function RCarX5hChip3D({ liftSpreader }: Props) {
 
   const carrierPcbTex = useMemo(
     () =>
-      getDetailedPcbTexture('renesas-supersoc-carrier', {
+      getDetailedPcbTexture('renesas-autosar-soc-carrier', {
         baseColor: '#0C1738',
         traceColor: '#3658C4',
         highlightColor: '#F5B800',
         padColor: '#E5C158',
         silkText: [
-          'RENESAS SUPER-SOC BOARD · 1× R-CAR X5H/X5L + 2× AIACC · BAN VIEN',
+          'RENESAS AUTOSAR SoC · 1× R-CAR X5H/X5L + 2× AIACC · BAN VIEN',
           'ALL-SOC SCP ISLANDS · SCMI PWR/CLK · UCIe/PCIe AI FABRIC',
-          'TFTP/ETH · UART BRING-UP · AUTOMOTIVE HPC CARRIER',
+          'TFTP/ETH · UART BRING-UP · AUTOMOTIVE AUTOSAR CARRIER',
         ],
       }),
     []
@@ -188,8 +188,8 @@ export function RCarX5hChip3D({ liftSpreader }: Props) {
   const ihsTex = useMemo(
     () =>
       getHeatSpreaderTexture(
-        'supersoc-coldplate',
-        'RENESAS SUPER-SOC',
+        'autosar-soc-coldplate',
+        'RENESAS AUTOSAR SoC',
         'X5H/X5L + 2× AIACC',
         '#8D9BB0',
         '#F5B800'

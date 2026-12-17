@@ -16,43 +16,43 @@ export interface ZoneAudioState {
 export const ZONE_TRACKS: Record<ZoneId, ZoneTrackMeta> = {
   hero: {
     title: 'Silicon Phonk',
-    mood: 'Drift Phonk',
-    bpm: 132,
+    mood: 'Dark Drift Phonk',
+    bpm: 130,
   },
   viettel: {
-    title: 'Interceptor Phonk',
-    mood: 'Aggressive Phonk',
-    bpm: 138,
+    title: 'Mach-4 Hardstyle',
+    mood: 'Raw Hardstyle',
+    bpm: 150,
   },
   renesas: {
-    title: '3nm Hyperdrive',
-    mood: 'Electro EDM',
-    bpm: 128,
+    title: 'R-Car Midtempo',
+    mood: 'Cyberpunk Electro',
+    bpm: 102,
   },
   konicaminolta: {
     title: 'Tokyo Future Bass',
-    mood: 'Cyber Future Bass',
-    bpm: 126,
+    mood: 'Bright Future Bass',
+    bpm: 146,
   },
   korotu: {
-    title: 'Canopy DnB',
+    title: 'Canopy Liquid DnB',
     mood: 'Liquid Drum & Bass',
-    bpm: 170,
+    bpm: 174,
   },
   ubc: {
-    title: 'M68K Electro Phonk',
-    mood: 'Chiptune Phonk',
-    bpm: 134,
+    title: 'M68K 8-Bit Rave',
+    mood: 'Chiptune Electro',
+    bpm: 140,
   },
   contact: {
-    title: 'Afterglow House',
-    mood: 'Progressive EDM',
-    bpm: 124,
+    title: 'Afterglow Trance',
+    mood: 'Progressive Trance',
+    bpm: 126,
   },
 };
 
 const DEFAULT_VOLUME = 0.42;
-const CROSSFADE_SECONDS = 0.95;
+const CROSSFADE_SECONDS = 0.42;
 const SCHEDULER_INTERVAL_MS = 35;
 const SCHEDULE_AHEAD_SECONDS = 0.16;
 
@@ -84,8 +84,14 @@ function createStereoPanner(ctx: AudioContext, pan: number): StereoPannerNode | 
   return ctx.createGain();
 }
 
+function safeNoiseOffset(buffer: AudioBuffer, seedTime: number, dur: number): number {
+  const maxOffset = Math.max(0.02, buffer.duration - dur - 0.04);
+  const raw = Math.abs(seedTime * 2.137) % maxOffset;
+  return clamp(raw, 0, maxOffset);
+}
+
 /* ============================================================================
-   PRECOMPUTED BUFFERS & SATURATION CURVES
+   PRECOMPUTED BUFFERS, PERIODIC WAVES & SATURATION CURVES
    ============================================================================ */
 
 interface SynthResources {
@@ -95,6 +101,10 @@ interface SynthResources {
   cowbellDriveCurve: Float32Array<ArrayBuffer>;
   subTubeCurve: Float32Array<ArrayBuffer>;
   acidClipCurve: Float32Array<ArrayBuffer>;
+  hardstyleClipCurve: Float32Array<ArrayBuffer>;
+  bitcrushCurve: Float32Array<ArrayBuffer>;
+  pulse25Wave: PeriodicWave;
+  pulse12Wave: PeriodicWave;
 }
 
 function createSoftSaturationCurve(drive: number, samples = 1024): Float32Array<ArrayBuffer> {
@@ -124,13 +134,50 @@ function createHardClipDriveCurve(drive: number, samples = 1024): Float32Array<A
   for (let i = 0; i < samples; i += 1) {
     const x = (i / (samples - 1)) * 2 - 1;
     const y = x * drive;
-    // Smooth knee hard clip for gritty Phonk cowbells and 303 acid lines
+    // Smooth knee hard clip for gritty Phonk cowbells, acid lines, and Cyberpunk growls
     curve[i] = clamp(Math.tanh(y) * 0.82 + clamp(y, -1, 1) * 0.18, -0.98, 0.98);
   }
   return curve;
 }
 
-function createWhiteNoiseBuffer(ctx: AudioContext, durationSec = 2.4): AudioBuffer {
+function createHardstyleClipCurve(drive = 6.2, samples = 1024): Float32Array<ArrayBuffer> {
+  // Asymmetric aggressive clip + subtle fold for raw Hardstyle kick crunch & screech bite
+  const curve = new Float32Array(new ArrayBuffer(samples * 4));
+  for (let i = 0; i < samples; i += 1) {
+    const x = (i / (samples - 1)) * 2 - 1;
+    const biased = x * drive + 0.22 * x * x * drive;
+    const clipped = clamp(Math.tanh(biased * 0.9) * 0.65 + clamp(biased, -1, 1) * 0.35, -0.98, 0.98);
+    curve[i] = clipped;
+  }
+  return curve;
+}
+
+function createBitcrushCurve(steps = 10, samples = 1024): Float32Array<ArrayBuffer> {
+  // Quantized staircase transfer curve for authentic 8-bit/16-bit M68K digital crunch
+  const curve = new Float32Array(new ArrayBuffer(samples * 4));
+  for (let i = 0; i < samples; i += 1) {
+    const x = (i / (samples - 1)) * 2 - 1;
+    const q = Math.round(x * steps) / steps;
+    curve[i] = clamp(q * 0.88 + x * 0.12, -0.98, 0.98);
+  }
+  return curve;
+}
+
+function createPulsePeriodicWave(ctx: AudioContext, duty: number, harmonics = 32): PeriodicWave {
+  const len = harmonics + 1;
+  const real = new Float32Array(new ArrayBuffer(len * 4));
+  const imag = new Float32Array(new ArrayBuffer(len * 4));
+  real[0] = 0;
+  imag[0] = 0;
+  for (let n = 1; n <= harmonics; n += 1) {
+    // Band-limited Fourier series for rectangular pulse wave of given duty cycle (0..1)
+    real[n] = 0;
+    imag[n] = (2 / (n * Math.PI)) * Math.sin(n * Math.PI * duty);
+  }
+  return ctx.createPeriodicWave(real, imag, { disableNormalization: false });
+}
+
+function createWhiteNoiseBuffer(ctx: AudioContext, durationSec = 2.6): AudioBuffer {
   const sampleRate = ctx.sampleRate;
   const length = Math.floor(sampleRate * durationSec);
   const buffer = ctx.createBuffer(2, length, sampleRate);
@@ -145,7 +192,7 @@ function createWhiteNoiseBuffer(ctx: AudioContext, durationSec = 2.4): AudioBuff
   return buffer;
 }
 
-function createPinkNoiseBuffer(ctx: AudioContext, durationSec = 2.4): AudioBuffer {
+function createPinkNoiseBuffer(ctx: AudioContext, durationSec = 2.6): AudioBuffer {
   const sampleRate = ctx.sampleRate;
   const length = Math.floor(sampleRate * durationSec);
   const buffer = ctx.createBuffer(2, length, sampleRate);
@@ -206,11 +253,77 @@ function createWarmPlateReverbImpulse(ctx: AudioContext, durationSec = 1.45): Au
 }
 
 /* ============================================================================
-   HIGH-ENERGY PHONK & EDM PROCEDURAL SYNTHESIS VOICES
+   DJ TRANSITION SWEEP + SUB-IMPACT DROP FX
    ============================================================================ */
 
 /**
- * Authentic pitchable TR-808 Phonk Cowbell:
+ * Crisp, electric DJ zone-switch transition:
+ * 0.25s filtered white-noise air-whoosh + tight 60Hz sub-impact drop.
+ */
+function playDjTransitionFx(
+  ctx: AudioContext,
+  dest: AudioNode,
+  res: SynthResources,
+  startTime: number
+): void {
+  const whooshDur = 0.25;
+  const impactDur = 0.24;
+
+  // 1. Crisp 0.25s filtered white-noise air-whoosh
+  const noiseSrc = ctx.createBufferSource();
+  noiseSrc.buffer = res.whiteNoise;
+  const noiseOffset = safeNoiseOffset(res.whiteNoise, startTime, whooshDur + 0.05);
+
+  const hp = ctx.createBiquadFilter();
+  hp.type = 'highpass';
+  hp.frequency.setValueAtTime(420, startTime);
+
+  const bp = ctx.createBiquadFilter();
+  bp.type = 'bandpass';
+  bp.Q.value = 1.9;
+  bp.frequency.setValueAtTime(680, startTime);
+  bp.frequency.exponentialRampToValueAtTime(5400, startTime + 0.085);
+  bp.frequency.exponentialRampToValueAtTime(1100, startTime + whooshDur);
+
+  const whooshEnv = ctx.createGain();
+  whooshEnv.gain.setValueAtTime(0.0001, startTime);
+  whooshEnv.gain.linearRampToValueAtTime(0.18, startTime + 0.045);
+  whooshEnv.gain.exponentialRampToValueAtTime(0.0001, startTime + whooshDur);
+
+  noiseSrc.connect(hp);
+  hp.connect(bp);
+  bp.connect(whooshEnv);
+  whooshEnv.connect(dest);
+  noiseSrc.start(startTime, noiseOffset, whooshDur + 0.03);
+
+  // 2. Tight 60Hz sub-impact drop right on the switch downbeat
+  const subOsc = ctx.createOscillator();
+  subOsc.type = 'sine';
+  subOsc.frequency.setValueAtTime(135, startTime + 0.025);
+  subOsc.frequency.exponentialRampToValueAtTime(60, startTime + 0.068);
+  subOsc.frequency.exponentialRampToValueAtTime(44, startTime + 0.025 + impactDur);
+
+  const shaper = ctx.createWaveShaper();
+  shaper.curve = res.softGlueCurve;
+
+  const subEnv = ctx.createGain();
+  subEnv.gain.setValueAtTime(0.0001, startTime + 0.025);
+  subEnv.gain.linearRampToValueAtTime(0.32, startTime + 0.031);
+  subEnv.gain.exponentialRampToValueAtTime(0.0001, startTime + 0.025 + impactDur);
+
+  subOsc.connect(shaper);
+  shaper.connect(subEnv);
+  subEnv.connect(dest);
+  subOsc.start(startTime + 0.025);
+  subOsc.stop(startTime + 0.025 + impactDur + 0.02);
+}
+
+/* ============================================================================
+   CORE & GENRE-BESPOKE PROCEDURAL SYNTHESIS VOICES
+   ============================================================================ */
+
+/**
+ * Authentic pitchable TR-808 Phonk Cowbell (HERO zone signature):
  * Dual detuned square oscillators (~1.4815x metallic frequency ratio) ->
  * resonant bandpass filter -> overdrive WaveShaper -> snappy percussive envelope.
  */
@@ -233,8 +346,8 @@ function playPhonkCowbell(
   const f2 = f1 * 1.4815; // Classic TR-808 540Hz : 800Hz metallic ratio
   const endTime = startTime + duration + 0.05;
   const pan = options?.pan ?? 0;
-  const drive = options?.drive ?? 1.45;
-  const q = options?.q ?? 2.5;
+  const drive = options?.drive ?? 1.5;
+  const q = options?.q ?? 2.6;
   const bright = options?.bright ?? 6200;
 
   const osc1 = ctx.createOscillator();
@@ -266,8 +379,10 @@ function playPhonkCowbell(
   const safeGain = Math.max(0.001, gain);
   env.gain.setValueAtTime(0.0001, startTime);
   env.gain.linearRampToValueAtTime(safeGain, startTime + 0.0025);
-  // Punchy initial metallic snap followed by iconic decaying body
-  env.gain.exponentialRampToValueAtTime(Math.max(0.0002, safeGain * 0.48), startTime + Math.min(0.042, duration * 0.45));
+  env.gain.exponentialRampToValueAtTime(
+    Math.max(0.0002, safeGain * 0.48),
+    startTime + Math.min(0.042, duration * 0.45)
+  );
   env.gain.exponentialRampToValueAtTime(0.0001, endTime);
 
   const panner = createStereoPanner(ctx, pan);
@@ -300,9 +415,9 @@ interface Sub808Options {
 }
 
 /**
- * Distorted 808 Sub Bass / Glide Bass:
+ * Distorted or Clean 808 Sub Bass / Glide Bass:
  * Pitch-enveloped sine + triangle driven through asymmetric tube saturation,
- * blended with a clean phase-locked fundamental sub for club-weight low end.
+ * blended with a clean phase-locked fundamental sub for deep club weight.
  */
 function play808Bass(
   ctx: AudioContext,
@@ -378,7 +493,6 @@ function play808Bass(
   lpf.connect(wetEnv);
   wetEnv.connect(dest);
 
-  // Clean sub-bass fundamental layer so the 40-80Hz weight hits cleanly
   if (cleanSubMix > 0) {
     const subEnv = ctx.createGain();
     const subGain = safeGain * cleanSubMix;
@@ -398,8 +512,7 @@ function play808Bass(
 }
 
 /**
- * Punchy Trap / EDM Kick:
- * Tight two-stage pitch-swept sine (165Hz -> 70Hz -> 46Hz) + short transient click.
+ * Punchy Trap / EDM / Midtempo / DnB / Trance Kick
  */
 function playPunchyKick(
   ctx: AudioContext,
@@ -413,6 +526,7 @@ function playPunchyKick(
     decay?: number;
     clickGain?: number;
     drive?: number;
+    clickFreq?: number;
   }
 ): void {
   const pitchStart = options?.pitchStart ?? 165;
@@ -420,6 +534,7 @@ function playPunchyKick(
   const decay = options?.decay ?? 0.24;
   const clickGain = options?.clickGain ?? 0.28;
   const drive = options?.drive ?? 1.25;
+  const clickFreq = options?.clickFreq ?? 2700;
   const endTime = startTime + decay;
 
   const osc = ctx.createOscillator();
@@ -449,15 +564,14 @@ function playPunchyKick(
   osc.start(startTime);
   osc.stop(endTime + 0.02);
 
-  // Short crisp beater / club click transient
   if (clickGain > 0) {
     const clickSrc = ctx.createBufferSource();
     clickSrc.buffer = res.whiteNoise;
-    const offset = (startTime * 2.13) % Math.max(0.1, res.whiteNoise.duration - 0.1);
+    const offset = safeNoiseOffset(res.whiteNoise, startTime, 0.025);
 
     const clickBp = ctx.createBiquadFilter();
     clickBp.type = 'bandpass';
-    clickBp.frequency.setValueAtTime(2700, startTime);
+    clickBp.frequency.setValueAtTime(clickFreq, startTime);
     clickBp.Q.value = 1.4;
 
     const clickEnv = ctx.createGain();
@@ -472,11 +586,1345 @@ function playPunchyKick(
   }
 }
 
-type SnareStyle = 'trapClap' | 'edmSnare' | 'dnbSnare' | 'cyberSnare';
+/**
+ * RAW HARDSTYLE DISTORTED CRUNCH-KICK + REVERSE-BASS (VIETTEL zone signature):
+ * Iconic 150 BPM Hardstyle hollow "TOK" punch + aggressively clipped, pitch-tuned
+ * mid-tail crunch reverse-bass swell!
+ */
+function playHardstyleKick(
+  ctx: AudioContext,
+  dest: AudioNode,
+  res: SynthResources,
+  tailMidi: number,
+  startTime: number,
+  beatDur: number,
+  gain: number,
+  hasReverseTail = true
+): void {
+  const safeGain = Math.max(0.001, gain);
+  const tailFreq = clamp(midiToFreq(tailMidi), 40, 110);
+
+  // 1. Hollow Hardstyle "TOK" transient punch (0..0.065s)
+  const tokOsc = ctx.createOscillator();
+  tokOsc.type = 'triangle';
+  tokOsc.frequency.setValueAtTime(760, startTime);
+  tokOsc.frequency.exponentialRampToValueAtTime(215, startTime + 0.016);
+  tokOsc.frequency.exponentialRampToValueAtTime(68, startTime + 0.055);
+
+  const tokPeak = ctx.createBiquadFilter();
+  tokPeak.type = 'peaking';
+  tokPeak.frequency.setValueAtTime(620, startTime);
+  tokPeak.Q.value = 3.2;
+  tokPeak.gain.value = 9.5;
+
+  const tokShaper = ctx.createWaveShaper();
+  tokShaper.curve = res.hardstyleClipCurve;
+
+  const tokEnv = ctx.createGain();
+  tokEnv.gain.setValueAtTime(0.0001, startTime);
+  tokEnv.gain.linearRampToValueAtTime(safeGain * 0.92, startTime + 0.002);
+  tokEnv.gain.exponentialRampToValueAtTime(0.0001, startTime + 0.068);
+
+  tokOsc.connect(tokPeak);
+  tokPeak.connect(tokShaper);
+  tokShaper.connect(tokEnv);
+  tokEnv.connect(dest);
+  tokOsc.start(startTime);
+  tokOsc.stop(startTime + 0.085);
+
+  // Sharp punch click
+  const clickSrc = ctx.createBufferSource();
+  clickSrc.buffer = res.whiteNoise;
+  const clickBp = ctx.createBiquadFilter();
+  clickBp.type = 'bandpass';
+  clickBp.frequency.setValueAtTime(1950, startTime);
+  clickBp.Q.value = 2.1;
+  const clickEnv = ctx.createGain();
+  clickEnv.gain.setValueAtTime(0.0001, startTime);
+  clickEnv.gain.linearRampToValueAtTime(safeGain * 0.48, startTime + 0.0015);
+  clickEnv.gain.exponentialRampToValueAtTime(0.0001, startTime + 0.016);
+  clickSrc.connect(clickBp);
+  clickBp.connect(clickEnv);
+  clickEnv.connect(dest);
+  clickSrc.start(startTime, safeNoiseOffset(res.whiteNoise, startTime, 0.025), 0.02);
+
+  if (!hasReverseTail) return;
+
+  // 2. Pitched Distorted Mid-Tail Crunch + Reverse-Bass Swell (0.04s .. beatDur*0.95)
+  const tailStart = startTime + 0.036;
+  const tailDur = Math.max(0.14, beatDur * 0.92 - 0.036);
+  const tailEnd = tailStart + tailDur;
+
+  const crunchOsc = ctx.createOscillator();
+  crunchOsc.type = 'sawtooth';
+  crunchOsc.frequency.setValueAtTime(tailFreq * 1.06, tailStart);
+  crunchOsc.frequency.exponentialRampToValueAtTime(tailFreq, tailStart + 0.055);
+
+  const subTailOsc = ctx.createOscillator();
+  subTailOsc.type = 'sine';
+  subTailOsc.frequency.setValueAtTime(tailFreq, tailStart);
+
+  // Signature Hardstyle mid-range distorted "bark" EQ into hard clip
+  const preBark = ctx.createBiquadFilter();
+  preBark.type = 'peaking';
+  preBark.frequency.setValueAtTime(780, tailStart);
+  preBark.frequency.exponentialRampToValueAtTime(1250, tailStart + tailDur * 0.65);
+  preBark.Q.value = 2.4;
+  preBark.gain.value = 10;
+
+  const preDrive = ctx.createGain();
+  preDrive.gain.value = 2.8;
+
+  const crunchShaper = ctx.createWaveShaper();
+  crunchShaper.curve = res.hardstyleClipCurve;
+  crunchShaper.oversample = '2x';
+
+  const postLpf = ctx.createBiquadFilter();
+  postLpf.type = 'lowpass';
+  postLpf.frequency.setValueAtTime(2200, tailStart);
+  postLpf.frequency.exponentialRampToValueAtTime(3400, tailStart + tailDur * 0.6);
+  postLpf.frequency.exponentialRampToValueAtTime(1100, tailEnd);
+
+  // Reverse-bass envelope: dips briefly after TOK then surges powerfully on the offbeat!
+  const tailEnv = ctx.createGain();
+  tailEnv.gain.setValueAtTime(0.0001, tailStart);
+  tailEnv.gain.linearRampToValueAtTime(safeGain * 0.42, tailStart + 0.035);
+  tailEnv.gain.linearRampToValueAtTime(safeGain * 0.72, tailStart + tailDur * 0.62);
+  tailEnv.gain.exponentialRampToValueAtTime(0.0001, tailEnd);
+
+  crunchOsc.connect(preBark);
+  preBark.connect(preDrive);
+  preDrive.connect(crunchShaper);
+  crunchShaper.connect(postLpf);
+  postLpf.connect(tailEnv);
+  tailEnv.connect(dest);
+
+  // Clean phase-locked sub reinforcement
+  const subEnv = ctx.createGain();
+  subEnv.gain.setValueAtTime(0.0001, tailStart);
+  subEnv.gain.linearRampToValueAtTime(safeGain * 0.52, tailStart + 0.03);
+  subEnv.gain.linearRampToValueAtTime(safeGain * 0.64, tailStart + tailDur * 0.6);
+  subEnv.gain.exponentialRampToValueAtTime(0.0001, tailEnd);
+  subTailOsc.connect(subEnv);
+  subEnv.connect(dest);
+
+  crunchOsc.start(tailStart);
+  subTailOsc.start(tailStart);
+  crunchOsc.stop(tailEnd + 0.02);
+  subTailOsc.stop(tailEnd + 0.02);
+}
 
 /**
- * Snappy Trap Clap / EDM Snare / Liquid DnB Snare:
- * Layered pitched drum body + micro-flammed bandpassed noise bursts + high-end crack.
+ * SOARING DETUNED HARDSTYLE SAWTOOTH WAR-HORN / SCREECH LEAD (VIETTEL zone signature):
+ * 5 detuned hyper-saws + octave bite -> resonant sweeping filter -> hardstyle clip -> wide stereo.
+ */
+function playHardstyleScreechLead(
+  ctx: AudioContext,
+  dest: AudioNode,
+  res: SynthResources,
+  midi: number,
+  startTime: number,
+  duration: number,
+  gain: number,
+  options?: {
+    glideFromMidi?: number;
+    screech?: boolean;
+  }
+): void {
+  const freq = midiToFreq(midi);
+  const fromFreq = options?.glideFromMidi !== undefined ? midiToFreq(options.glideFromMidi) : freq * 0.985;
+  const isScreech = options?.screech ?? false;
+  const release = 0.075;
+  const endTime = startTime + duration + release;
+  const safeGain = Math.max(0.001, gain);
+
+  const bus = ctx.createGain();
+  bus.gain.value = 1;
+
+  const detunes = [-26, -12, 0, 12, 26];
+  for (let i = 0; i < detunes.length; i += 1) {
+    const osc = ctx.createOscillator();
+    osc.type = 'sawtooth';
+    osc.detune.setValueAtTime(detunes[i], startTime);
+    osc.frequency.setValueAtTime(fromFreq, startTime);
+    osc.frequency.exponentialRampToValueAtTime(freq, startTime + Math.min(0.055, duration * 0.45));
+
+    const vGain = ctx.createGain();
+    vGain.gain.value = 0.3;
+    const panner = createStereoPanner(ctx, ((i / (detunes.length - 1)) * 2 - 1) * 0.72);
+
+    osc.connect(vGain);
+    vGain.connect(panner);
+    panner.connect(bus);
+    osc.start(startTime);
+    osc.stop(endTime + 0.02);
+  }
+
+  const hpf = ctx.createBiquadFilter();
+  hpf.type = 'highpass';
+  hpf.frequency.setValueAtTime(280, startTime);
+
+  const filter = ctx.createBiquadFilter();
+  filter.type = isScreech ? 'bandpass' : 'lowpass';
+  filter.Q.value = isScreech ? 4.2 : 2.6;
+  filter.frequency.setValueAtTime(isScreech ? 2800 : 1900, startTime);
+  filter.frequency.exponentialRampToValueAtTime(isScreech ? 1350 : 6200, startTime + Math.min(0.11, duration * 0.55));
+  filter.frequency.exponentialRampToValueAtTime(isScreech ? 2400 : 3200, endTime);
+
+  const drive = ctx.createGain();
+  drive.gain.value = isScreech ? 2.1 : 1.55;
+
+  const shaper = ctx.createWaveShaper();
+  shaper.curve = res.hardstyleClipCurve;
+
+  const env = ctx.createGain();
+  env.gain.setValueAtTime(0.0001, startTime);
+  env.gain.linearRampToValueAtTime(safeGain, startTime + 0.008);
+  env.gain.setValueAtTime(safeGain * 0.9, startTime + duration);
+  env.gain.exponentialRampToValueAtTime(0.0001, endTime);
+
+  bus.connect(hpf);
+  hpf.connect(filter);
+  filter.connect(drive);
+  drive.connect(shaper);
+  shaper.connect(env);
+  env.connect(dest);
+}
+
+/**
+ * GROWLING CYBERPUNK MIDTEMPO FM/BANDPASS WOBBLE BASS STAB (RENESAS zone signature):
+ * Snarling Rezz / Gesaffelstein industrial bass stab with metallic FM growl,
+ * resonant bandpass+lowpass filter sweep, and hard-clipped sub punch.
+ */
+function playMidtempoWobbleBass(
+  ctx: AudioContext,
+  dest: AudioNode,
+  res: SynthResources,
+  midi: number,
+  startTime: number,
+  duration: number,
+  gain: number,
+  options?: {
+    wobbleRateHz?: number;
+    growl?: number;
+    pan?: number;
+  }
+): void {
+  const freq = midiToFreq(midi);
+  const growl = options?.growl ?? 1.0;
+  const endTime = startTime + duration + 0.06;
+  const safeGain = Math.max(0.001, gain);
+
+  // FM metallic growl carrier + modulator (1.5x ratio gives evil Cyberpunk formant snarl)
+  const carrier = ctx.createOscillator();
+  carrier.type = 'sawtooth';
+  carrier.frequency.setValueAtTime(freq, startTime);
+
+  const mod = ctx.createOscillator();
+  mod.type = 'sine';
+  mod.frequency.setValueAtTime(freq * 1.5, startTime);
+
+  const modGain = ctx.createGain();
+  modGain.gain.setValueAtTime(freq * (2.2 + growl * 2.4), startTime);
+  modGain.gain.exponentialRampToValueAtTime(Math.max(15, freq * 0.65), startTime + Math.min(0.22, duration));
+
+  const subSaw = ctx.createOscillator();
+  subSaw.type = 'sawtooth';
+  subSaw.frequency.setValueAtTime(freq * 0.5, startTime);
+  const subSawMix = ctx.createGain();
+  subSawMix.gain.value = 0.45;
+
+  const mix = ctx.createGain();
+  mix.gain.value = 1.65;
+
+  const bp = ctx.createBiquadFilter();
+  bp.type = 'bandpass';
+  bp.Q.value = 3.2;
+  bp.frequency.setValueAtTime(240, startTime);
+  bp.frequency.exponentialRampToValueAtTime(1600 + growl * 1100, startTime + Math.min(0.09, duration * 0.42));
+  bp.frequency.exponentialRampToValueAtTime(260, endTime);
+
+  // Optional wobble LFO for rhythmic Cyberpunk midtempo throat-wobble
+  if (options?.wobbleRateHz && options.wobbleRateHz > 0) {
+    const lfo = ctx.createOscillator();
+    lfo.type = 'sine';
+    lfo.frequency.setValueAtTime(options.wobbleRateHz, startTime);
+    const lfoDepth = ctx.createGain();
+    lfoDepth.gain.value = 720;
+    lfo.connect(lfoDepth);
+    lfoDepth.connect(bp.frequency);
+    lfo.start(startTime);
+    lfo.stop(endTime + 0.02);
+  }
+
+  const shaper = ctx.createWaveShaper();
+  shaper.curve = res.acidClipCurve;
+  shaper.oversample = '2x';
+
+  const lpf = ctx.createBiquadFilter();
+  lpf.type = 'lowpass';
+  lpf.frequency.setValueAtTime(3400, startTime);
+
+  const env = ctx.createGain();
+  env.gain.setValueAtTime(0.0001, startTime);
+  env.gain.linearRampToValueAtTime(safeGain, startTime + 0.007);
+  env.gain.setValueAtTime(safeGain * 0.85, startTime + duration);
+  env.gain.exponentialRampToValueAtTime(0.0001, endTime);
+
+  const panner = createStereoPanner(ctx, options?.pan ?? 0);
+
+  mod.connect(modGain);
+  modGain.connect(carrier.frequency);
+  carrier.connect(mix);
+  subSaw.connect(subSawMix);
+  subSawMix.connect(mix);
+  mix.connect(bp);
+  bp.connect(shaper);
+  shaper.connect(lpf);
+  lpf.connect(env);
+  env.connect(panner);
+  panner.connect(dest);
+
+  // Phase-locked clean sub punch underneath
+  const cleanSub = ctx.createOscillator();
+  cleanSub.type = 'sine';
+  cleanSub.frequency.setValueAtTime(freq, startTime);
+  const subEnv = ctx.createGain();
+  subEnv.gain.setValueAtTime(0.0001, startTime);
+  subEnv.gain.linearRampToValueAtTime(safeGain * 0.62, startTime + 0.008);
+  subEnv.gain.setValueAtTime(safeGain * 0.55, startTime + duration);
+  subEnv.gain.exponentialRampToValueAtTime(0.0001, endTime);
+  cleanSub.connect(subEnv);
+  subEnv.connect(dest);
+
+  carrier.start(startTime);
+  mod.start(startTime);
+  subSaw.start(startTime);
+  cleanSub.start(startTime);
+  carrier.stop(endTime + 0.02);
+  mod.stop(endTime + 0.02);
+  subSaw.stop(endTime + 0.02);
+  cleanSub.stop(endTime + 0.02);
+}
+
+/**
+ * INDUSTRIAL METALLIC CLANG SNARE (RENESAS Cyberpunk Midtempo signature):
+ * Inharmonic steel partials + slammed industrial noise burst + heavy chest thump.
+ */
+function playIndustrialClangSnare(
+  ctx: AudioContext,
+  dest: AudioNode,
+  res: SynthResources,
+  startTime: number,
+  gain: number
+): void {
+  const safeGain = Math.max(0.001, gain);
+
+  // 1. Metallic steel clang partials (inharmonic ratios)
+  const freqs = [334, 542, 861, 1390];
+  for (let i = 0; i < freqs.length; i += 1) {
+    const osc = ctx.createOscillator();
+    osc.type = i % 2 === 0 ? 'square' : 'triangle';
+    osc.frequency.setValueAtTime(freqs[i], startTime);
+    osc.frequency.exponentialRampToValueAtTime(freqs[i] * 0.92, startTime + 0.19);
+
+    const env = ctx.createGain();
+    env.gain.setValueAtTime(0.0001, startTime);
+    env.gain.linearRampToValueAtTime(safeGain * (0.22 / (i + 1)), startTime + 0.002);
+    env.gain.exponentialRampToValueAtTime(0.0001, startTime + 0.21);
+
+    osc.connect(env);
+    env.connect(dest);
+    osc.start(startTime);
+    osc.stop(startTime + 0.23);
+  }
+
+  // 2. Heavy slammed noise crack
+  const noiseSrc = ctx.createBufferSource();
+  noiseSrc.buffer = res.whiteNoise;
+  const bp = ctx.createBiquadFilter();
+  bp.type = 'bandpass';
+  bp.frequency.setValueAtTime(1950, startTime);
+  bp.Q.value = 1.1;
+
+  const shaper = ctx.createWaveShaper();
+  shaper.curve = res.acidClipCurve;
+
+  const nEnv = ctx.createGain();
+  nEnv.gain.setValueAtTime(0.0001, startTime);
+  nEnv.gain.linearRampToValueAtTime(safeGain * 0.78, startTime + 0.002);
+  nEnv.gain.exponentialRampToValueAtTime(0.0001, startTime + 0.22);
+
+  noiseSrc.connect(bp);
+  bp.connect(shaper);
+  shaper.connect(nEnv);
+  nEnv.connect(dest);
+  noiseSrc.start(startTime, safeNoiseOffset(res.whiteNoise, startTime, 0.26), 0.25);
+
+  // 3. Low industrial punch body
+  const body = ctx.createOscillator();
+  body.type = 'sine';
+  body.frequency.setValueAtTime(215, startTime);
+  body.frequency.exponentialRampToValueAtTime(98, startTime + 0.06);
+  const bEnv = ctx.createGain();
+  bEnv.gain.setValueAtTime(0.0001, startTime);
+  bEnv.gain.linearRampToValueAtTime(safeGain * 0.56, startTime + 0.002);
+  bEnv.gain.exponentialRampToValueAtTime(0.0001, startTime + 0.12);
+  body.connect(bEnv);
+  bEnv.connect(dest);
+  body.start(startTime);
+  body.stop(startTime + 0.14);
+}
+
+/**
+ * ROBOTIC 16TH-NOTE MODULAR ARPEGGIO (RENESAS Cyberpunk Midtempo signature)
+ */
+function playModularArp(
+  ctx: AudioContext,
+  dest: AudioNode,
+  res: SynthResources,
+  midi: number,
+  startTime: number,
+  duration: number,
+  gain: number,
+  cutoffHz: number,
+  pan = 0
+): void {
+  const freq = midiToFreq(midi);
+  const endTime = startTime + duration + 0.03;
+  const safeGain = Math.max(0.001, gain);
+
+  const osc = ctx.createOscillator();
+  osc.setPeriodicWave(res.pulse25Wave);
+  osc.frequency.setValueAtTime(freq, startTime);
+
+  const filter = ctx.createBiquadFilter();
+  filter.type = 'lowpass';
+  filter.Q.value = 5.4;
+  filter.frequency.setValueAtTime(clamp(cutoffHz * 1.9, 450, 7200), startTime);
+  filter.frequency.exponentialRampToValueAtTime(clamp(cutoffHz * 0.45, 220, 2600), endTime);
+
+  const env = ctx.createGain();
+  env.gain.setValueAtTime(0.0001, startTime);
+  env.gain.linearRampToValueAtTime(safeGain, startTime + 0.003);
+  env.gain.exponentialRampToValueAtTime(0.0001, endTime);
+
+  const panner = createStereoPanner(ctx, pan);
+  osc.connect(filter);
+  filter.connect(env);
+  env.connect(panner);
+  panner.connect(dest);
+
+  osc.start(startTime);
+  osc.stop(endTime + 0.015);
+}
+
+/**
+ * Gritty TB-303 Acid Bassline / Snarling Filter Sweep
+ */
+function playAcid303Bass(
+  ctx: AudioContext,
+  dest: AudioNode,
+  res: SynthResources,
+  midi: number,
+  startTime: number,
+  duration: number,
+  gain: number,
+  options?: {
+    accent?: boolean;
+    glideFromMidi?: number;
+    wave?: OscillatorType;
+  }
+): void {
+  const freq = midiToFreq(midi);
+  const accent = options?.accent ?? false;
+  const endTime = startTime + duration + 0.04;
+  const safeGain = Math.max(0.001, gain);
+
+  const osc = ctx.createOscillator();
+  osc.type = options?.wave ?? 'sawtooth';
+  if (options?.glideFromMidi !== undefined) {
+    osc.frequency.setValueAtTime(midiToFreq(options.glideFromMidi), startTime);
+    osc.frequency.exponentialRampToValueAtTime(freq, startTime + Math.min(0.065, duration * 0.65));
+  } else {
+    osc.frequency.setValueAtTime(freq, startTime);
+  }
+
+  const filter = ctx.createBiquadFilter();
+  filter.type = 'lowpass';
+  filter.Q.value = accent ? 11.5 : 7.2;
+  filter.frequency.setValueAtTime(accent ? 3600 : 1750, startTime);
+  filter.frequency.exponentialRampToValueAtTime(accent ? 320 : 210, startTime + Math.min(0.18, duration * 0.95));
+
+  const preDrive = ctx.createGain();
+  preDrive.gain.value = accent ? 2.1 : 1.45;
+
+  const shaper = ctx.createWaveShaper();
+  shaper.curve = res.acidClipCurve;
+  shaper.oversample = '2x';
+
+  const env = ctx.createGain();
+  env.gain.setValueAtTime(0.0001, startTime);
+  env.gain.linearRampToValueAtTime(safeGain, startTime + 0.004);
+  env.gain.setValueAtTime(safeGain * 0.78, startTime + duration);
+  env.gain.linearRampToValueAtTime(0.0001, endTime);
+
+  osc.connect(filter);
+  filter.connect(preDrive);
+  preDrive.connect(shaper);
+  shaper.connect(env);
+  env.connect(dest);
+
+  osc.start(startTime);
+  osc.stop(endTime + 0.02);
+}
+
+/**
+ * BRIGHT SHIMMERING FUTURE BASS LFO-FLUTTERING MAJOR-9TH SUPERSAW CHORD SWELLS
+ * (KONICA MINOLTA zone signature):
+ * Wide detuned saw chord + airy shimmer -> BOTH filter cutoff LFO AND amplitude tremolo flutter!
+ */
+function playFutureBassFlutterChord(
+  ctx: AudioContext,
+  dest: AudioNode,
+  notes: readonly number[],
+  startTime: number,
+  duration: number,
+  opts: {
+    gain: number;
+    flutterRateHz: number;
+    flutterDepth?: number;
+    cutoffPeak?: number;
+    attack?: number;
+    release?: number;
+  }
+): void {
+  const attack = opts.attack ?? 0.024;
+  const release = opts.release ?? 0.18;
+  const endTime = startTime + duration + release;
+  const safeGain = Math.max(0.001, opts.gain);
+  const flutterDepth = clamp(opts.flutterDepth ?? 0.55, 0, 0.82);
+  const cutoffPeak = opts.cutoffPeak ?? 6800;
+
+  const chordBus = ctx.createGain();
+  chordBus.gain.value = 1;
+
+  const hpf = ctx.createBiquadFilter();
+  hpf.type = 'highpass';
+  hpf.frequency.setValueAtTime(190, startTime);
+
+  const lpf = ctx.createBiquadFilter();
+  lpf.type = 'lowpass';
+  lpf.Q.value = 1.9;
+  lpf.frequency.setValueAtTime(950, startTime);
+  lpf.frequency.exponentialRampToValueAtTime(cutoffPeak, startTime + Math.min(0.11, duration * 0.35));
+  lpf.frequency.exponentialRampToValueAtTime(Math.max(1200, cutoffPeak * 0.55), endTime);
+
+  // Dual LFO flutter: filter sweep shimmer + amplitude tremolo wobble!
+  const tremoloNode = ctx.createGain();
+  tremoloNode.gain.setValueAtTime(1 - flutterDepth * 0.5, startTime);
+
+  if (opts.flutterRateHz > 0) {
+    const lfo = ctx.createOscillator();
+    lfo.type = 'sine';
+    lfo.frequency.setValueAtTime(opts.flutterRateHz, startTime);
+
+    const filterMod = ctx.createGain();
+    filterMod.gain.value = Math.min(2600, cutoffPeak * 0.42);
+    lfo.connect(filterMod);
+    filterMod.connect(lpf.frequency);
+
+    const ampMod = ctx.createGain();
+    ampMod.gain.value = flutterDepth * 0.48;
+    lfo.connect(ampMod);
+    ampMod.connect(tremoloNode.gain);
+
+    lfo.start(startTime);
+    lfo.stop(endTime + 0.02);
+  }
+
+  const ampEnv = ctx.createGain();
+  ampEnv.gain.setValueAtTime(0.0001, startTime);
+  ampEnv.gain.linearRampToValueAtTime(safeGain, startTime + attack);
+  ampEnv.gain.setValueAtTime(safeGain * 0.94, startTime + duration);
+  ampEnv.gain.linearRampToValueAtTime(0.0001, endTime);
+
+  chordBus.connect(hpf);
+  hpf.connect(lpf);
+  lpf.connect(tremoloNode);
+  tremoloNode.connect(ampEnv);
+  ampEnv.connect(dest);
+
+  const voiceCount = 4;
+  const detuneSpread = 24;
+  const perOscGain = 1 / Math.max(1, Math.sqrt(notes.length * voiceCount));
+
+  for (let n = 0; n < notes.length; n += 1) {
+    const freq = midiToFreq(notes[n]);
+    for (let v = 0; v < voiceCount; v += 1) {
+      const ratio = (v / (voiceCount - 1)) * 2 - 1;
+      const osc = ctx.createOscillator();
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(freq, startTime);
+      osc.detune.setValueAtTime(ratio * detuneSpread, startTime);
+
+      const vGain = ctx.createGain();
+      vGain.gain.value = perOscGain;
+      const panner = createStereoPanner(ctx, ratio * 0.84);
+
+      osc.connect(vGain);
+      vGain.connect(panner);
+      panner.connect(chordBus);
+
+      osc.start(startTime);
+      osc.stop(endTime + 0.02);
+    }
+  }
+}
+
+/**
+ * SPARKLING HIGH KOTO / MUSIC-BOX FM BELL ARPEGGIO (KONICA MINOLTA Tokyo Future Bass signature):
+ * Crisp Japanese koto string pluck transient + crystalline music-box harmonic bell shimmer.
+ */
+function playKotoMusicBoxBell(
+  ctx: AudioContext,
+  dest: AudioNode,
+  midi: number,
+  startTime: number,
+  duration: number,
+  gain: number,
+  pan = 0
+): void {
+  const freq = midiToFreq(midi);
+  const endTime = startTime + duration + 0.24;
+  const safeGain = Math.max(0.001, gain);
+  const panner = createStereoPanner(ctx, pan);
+  panner.connect(dest);
+
+  // Carrier + fast koto/bell FM pluck modulator (3x ratio for bright glassy sparkle)
+  const carrier = ctx.createOscillator();
+  carrier.type = 'sine';
+  carrier.frequency.setValueAtTime(freq, startTime);
+
+  const mod = ctx.createOscillator();
+  mod.type = 'triangle';
+  mod.frequency.setValueAtTime(freq * 3.0, startTime);
+
+  const modGain = ctx.createGain();
+  modGain.gain.setValueAtTime(freq * 2.4, startTime);
+  modGain.gain.exponentialRampToValueAtTime(2, startTime + 0.042);
+
+  // Sparkling music-box octave+fifth overtone
+  const sparkle = ctx.createOscillator();
+  sparkle.type = 'sine';
+  sparkle.frequency.setValueAtTime(freq * 2.0, startTime);
+  const sparkleEnv = ctx.createGain();
+  sparkleEnv.gain.setValueAtTime(0.0001, startTime);
+  sparkleEnv.gain.linearRampToValueAtTime(safeGain * 0.32, startTime + 0.002);
+  sparkleEnv.gain.exponentialRampToValueAtTime(0.0001, startTime + Math.min(0.22, duration + 0.1));
+
+  const env = ctx.createGain();
+  env.gain.setValueAtTime(0.0001, startTime);
+  env.gain.linearRampToValueAtTime(safeGain, startTime + 0.002);
+  env.gain.exponentialRampToValueAtTime(0.0001, endTime);
+
+  mod.connect(modGain);
+  modGain.connect(carrier.frequency);
+  carrier.connect(env);
+  sparkle.connect(sparkleEnv);
+  env.connect(panner);
+  sparkleEnv.connect(panner);
+
+  carrier.start(startTime);
+  mod.start(startTime);
+  sparkle.start(startTime);
+  carrier.stop(endTime + 0.02);
+  mod.stop(startTime + 0.06);
+  sparkle.stop(endTime + 0.02);
+}
+
+/**
+ * SILKY DEEP ROLLING LIQUID DNB REESE SUB-BASS (KOROTU zone signature):
+ * 3 detuned saws + clean low sub-sine -> smooth sweeping resonant warm lowpass.
+ */
+function playReeseBass(
+  ctx: AudioContext,
+  dest: AudioNode,
+  res: SynthResources,
+  midi: number,
+  startTime: number,
+  duration: number,
+  gain: number,
+  glideFromMidi?: number
+): void {
+  const freq = midiToFreq(midi);
+  const fromFreq = glideFromMidi !== undefined ? midiToFreq(glideFromMidi) : freq;
+  const endTime = startTime + duration + 0.14;
+  const safeGain = Math.max(0.001, gain);
+
+  const detunes = [-18, 0, 18];
+  const sawSum = ctx.createGain();
+  sawSum.gain.value = 0.44;
+
+  for (let i = 0; i < detunes.length; i += 1) {
+    const osc = ctx.createOscillator();
+    osc.type = 'sawtooth';
+    osc.detune.setValueAtTime(detunes[i], startTime);
+    if (glideFromMidi !== undefined) {
+      osc.frequency.setValueAtTime(fromFreq, startTime);
+      osc.frequency.exponentialRampToValueAtTime(freq, startTime + 0.085);
+    } else {
+      osc.frequency.setValueAtTime(freq, startTime);
+    }
+    osc.connect(sawSum);
+    osc.start(startTime);
+    osc.stop(endTime + 0.02);
+  }
+
+  const filter = ctx.createBiquadFilter();
+  filter.type = 'lowpass';
+  filter.Q.value = 2.0;
+  filter.frequency.setValueAtTime(240, startTime);
+  filter.frequency.exponentialRampToValueAtTime(640, startTime + Math.min(0.28, duration * 0.45));
+  filter.frequency.exponentialRampToValueAtTime(210, endTime);
+
+  const shaper = ctx.createWaveShaper();
+  shaper.curve = res.softGlueCurve;
+
+  const env = ctx.createGain();
+  env.gain.setValueAtTime(0.0001, startTime);
+  env.gain.linearRampToValueAtTime(safeGain, startTime + 0.018);
+  env.gain.setValueAtTime(safeGain * 0.88, startTime + duration);
+  env.gain.linearRampToValueAtTime(0.0001, endTime);
+
+  sawSum.connect(filter);
+  filter.connect(shaper);
+  shaper.connect(env);
+  env.connect(dest);
+
+  const sub = ctx.createOscillator();
+  sub.type = 'sine';
+  const subFreq = freq > 76 ? freq * 0.5 : freq;
+  const subFromFreq = fromFreq > 76 ? fromFreq * 0.5 : fromFreq;
+  if (glideFromMidi !== undefined) {
+    sub.frequency.setValueAtTime(subFromFreq, startTime);
+    sub.frequency.exponentialRampToValueAtTime(subFreq, startTime + 0.085);
+  } else {
+    sub.frequency.setValueAtTime(subFreq, startTime);
+  }
+  const subEnv = ctx.createGain();
+  subEnv.gain.setValueAtTime(0.0001, startTime);
+  subEnv.gain.linearRampToValueAtTime(safeGain * 0.68, startTime + 0.014);
+  subEnv.gain.setValueAtTime(safeGain * 0.62, startTime + duration);
+  subEnv.gain.linearRampToValueAtTime(0.0001, endTime);
+
+  sub.connect(subEnv);
+  subEnv.connect(dest);
+  sub.start(startTime);
+  sub.stop(endTime + 0.02);
+}
+
+/**
+ * BRIGHT ORGANIC WOODEN MARIMBA / KALIMBA PLUCK (KOROTU Liquid DnB signature):
+ * Warm resonant rosewood fundamental + characteristic 4x marimba mallet harmonic + subtle wood click.
+ */
+function playWoodMarimbaPluck(
+  ctx: AudioContext,
+  dest: AudioNode,
+  midi: number,
+  startTime: number,
+  duration: number,
+  gain: number,
+  pan = 0
+): void {
+  const freq = midiToFreq(midi);
+  const endTime = startTime + duration + 0.18;
+  const safeGain = Math.max(0.001, gain);
+  const panner = createStereoPanner(ctx, pan);
+  panner.connect(dest);
+
+  // Fundamental rosewood bar sine
+  const barOsc = ctx.createOscillator();
+  barOsc.type = 'sine';
+  barOsc.frequency.setValueAtTime(freq, startTime);
+
+  // Marimba characteristic 4th harmonic (2 octaves up) decaying quickly like a yarn mallet strike
+  const woodOver = ctx.createOscillator();
+  woodOver.type = 'sine';
+  woodOver.frequency.setValueAtTime(freq * 4.0, startTime);
+
+  // Kalimba metallic/woody tine attack (2.756x inharmonic tine partial, super short!)
+  const tineOsc = ctx.createOscillator();
+  tineOsc.type = 'triangle';
+  tineOsc.frequency.setValueAtTime(freq * 2.756, startTime);
+
+  const barEnv = ctx.createGain();
+  barEnv.gain.setValueAtTime(0.0001, startTime);
+  barEnv.gain.linearRampToValueAtTime(safeGain, startTime + 0.003);
+  barEnv.gain.exponentialRampToValueAtTime(0.0001, endTime);
+
+  const overEnv = ctx.createGain();
+  overEnv.gain.setValueAtTime(0.0001, startTime);
+  overEnv.gain.linearRampToValueAtTime(safeGain * 0.28, startTime + 0.002);
+  overEnv.gain.exponentialRampToValueAtTime(0.0001, startTime + 0.065);
+
+  const tineEnv = ctx.createGain();
+  tineEnv.gain.setValueAtTime(0.0001, startTime);
+  tineEnv.gain.linearRampToValueAtTime(safeGain * 0.18, startTime + 0.0015);
+  tineEnv.gain.exponentialRampToValueAtTime(0.0001, startTime + 0.026);
+
+  barOsc.connect(barEnv);
+  woodOver.connect(overEnv);
+  tineOsc.connect(tineEnv);
+  barEnv.connect(panner);
+  overEnv.connect(panner);
+  tineEnv.connect(panner);
+
+  barOsc.start(startTime);
+  woodOver.start(startTime);
+  tineOsc.start(startTime);
+  barOsc.stop(endTime + 0.02);
+  woodOver.stop(startTime + 0.08);
+  tineOsc.stop(startTime + 0.04);
+}
+
+/**
+ * AIRY FLUTE-SINE PACIFIC NORTHWEST MELODY (KOROTU Liquid DnB signature):
+ * Smooth sine with gentle 5.4Hz vibrato + delicate breathy pink-noise embouchure chiff.
+ */
+function playAiryFluteSine(
+  ctx: AudioContext,
+  dest: AudioNode,
+  res: SynthResources,
+  midi: number,
+  startTime: number,
+  duration: number,
+  gain: number,
+  pan = 0
+): void {
+  const freq = midiToFreq(midi);
+  const endTime = startTime + duration + 0.16;
+  const safeGain = Math.max(0.001, gain);
+  const panner = createStereoPanner(ctx, pan);
+  panner.connect(dest);
+
+  const osc = ctx.createOscillator();
+  osc.type = 'sine';
+  osc.frequency.setValueAtTime(freq, startTime);
+
+  // Subtle expressive flute vibrato
+  const vib = ctx.createOscillator();
+  vib.type = 'sine';
+  vib.frequency.setValueAtTime(5.4, startTime);
+  const vibGain = ctx.createGain();
+  vibGain.gain.setValueAtTime(0.0001, startTime);
+  vibGain.gain.linearRampToValueAtTime(freq * 0.011, startTime + Math.min(0.18, duration * 0.6));
+  vib.connect(vibGain);
+  vibGain.connect(osc.frequency);
+
+  const env = ctx.createGain();
+  env.gain.setValueAtTime(0.0001, startTime);
+  env.gain.linearRampToValueAtTime(safeGain, startTime + 0.045);
+  env.gain.setValueAtTime(safeGain * 0.85, startTime + duration);
+  env.gain.exponentialRampToValueAtTime(0.0001, endTime);
+
+  osc.connect(env);
+  env.connect(panner);
+  osc.start(startTime);
+  vib.start(startTime);
+  osc.stop(endTime + 0.02);
+  vib.stop(endTime + 0.02);
+
+  // Gentle breath chiff on attack
+  const breath = ctx.createBufferSource();
+  breath.buffer = res.pinkNoise;
+  const bp = ctx.createBiquadFilter();
+  bp.type = 'bandpass';
+  bp.frequency.setValueAtTime(clamp(freq * 2.0, 1200, 5200), startTime);
+  bp.Q.value = 3.5;
+
+  const bEnv = ctx.createGain();
+  bEnv.gain.setValueAtTime(0.0001, startTime);
+  bEnv.gain.linearRampToValueAtTime(safeGain * 0.22, startTime + 0.032);
+  bEnv.gain.exponentialRampToValueAtTime(0.0001, startTime + Math.min(0.14, duration * 0.55));
+
+  breath.connect(bp);
+  bp.connect(bEnv);
+  bEnv.connect(panner);
+  breath.start(startTime, safeNoiseOffset(res.pinkNoise, startTime, 0.18), 0.16);
+}
+
+/**
+ * CONTINUOUS SHIMMERING LIQUID DNB RIDE + ORGANIC SHAKER SHUFFLE (KOROTU zone)
+ */
+function playRideShaker(
+  ctx: AudioContext,
+  dest: AudioNode,
+  res: SynthResources,
+  startTime: number,
+  gain: number,
+  accent: boolean,
+  pan = 0
+): void {
+  const safeGain = Math.max(0.001, gain);
+  const decay = accent ? 0.095 : 0.038;
+  const panner = createStereoPanner(ctx, pan);
+  panner.connect(dest);
+
+  // Organic airy shaker noise
+  const src = ctx.createBufferSource();
+  src.buffer = res.whiteNoise;
+  const bp = ctx.createBiquadFilter();
+  bp.type = 'bandpass';
+  bp.frequency.setValueAtTime(accent ? 8800 : 7400, startTime);
+  bp.Q.value = accent ? 1.8 : 2.5;
+
+  const env = ctx.createGain();
+  env.gain.setValueAtTime(0.0001, startTime);
+  env.gain.linearRampToValueAtTime(safeGain, startTime + 0.004);
+  env.gain.exponentialRampToValueAtTime(0.0001, startTime + decay);
+
+  src.connect(bp);
+  bp.connect(env);
+  env.connect(panner);
+  src.start(startTime, safeNoiseOffset(res.whiteNoise, startTime, decay + 0.04), decay + 0.02);
+
+  // Subtle shimmering metallic ride ping on accented 8th notes
+  if (accent) {
+    const ping = ctx.createOscillator();
+    ping.type = 'triangle';
+    ping.frequency.setValueAtTime(5320, startTime);
+    const pingEnv = ctx.createGain();
+    pingEnv.gain.setValueAtTime(0.0001, startTime);
+    pingEnv.gain.linearRampToValueAtTime(safeGain * 0.18, startTime + 0.002);
+    pingEnv.gain.exponentialRampToValueAtTime(0.0001, startTime + 0.085);
+    ping.connect(pingEnv);
+    pingEnv.connect(panner);
+    ping.start(startTime);
+    ping.stop(startTime + 0.1);
+  }
+}
+
+/**
+ * PURE PWM SQUARE-WAVE NES / GENESIS M68K CHIPTUNE ARP & LEAD (UBC zone signature):
+ * Uses precomputed band-limited 25% & 12.5% duty cycle PeriodicWaves for unmistakable
+ * retro 8-bit/16-bit tracker sound!
+ */
+function playPwmChiptuneArp(
+  ctx: AudioContext,
+  dest: AudioNode,
+  res: SynthResources,
+  midi: number,
+  startTime: number,
+  duration: number,
+  gain: number,
+  options?: {
+    thinDuty?: boolean;
+    vibrato?: boolean;
+    pan?: number;
+  }
+): void {
+  const freq = midiToFreq(midi);
+  const endTime = startTime + duration + 0.02;
+  const safeGain = Math.max(0.001, gain);
+
+  const osc = ctx.createOscillator();
+  osc.setPeriodicWave(options?.thinDuty ? res.pulse12Wave : res.pulse25Wave);
+  osc.frequency.setValueAtTime(freq, startTime);
+
+  if (options?.vibrato) {
+    const vib = ctx.createOscillator();
+    vib.type = 'sine';
+    vib.frequency.setValueAtTime(7.5, startTime);
+    const vibDepth = ctx.createGain();
+    vibDepth.gain.value = freq * 0.014;
+    vib.connect(vibDepth);
+    vibDepth.connect(osc.frequency);
+    vib.start(startTime);
+    vib.stop(endTime + 0.015);
+  }
+
+  const lpf = ctx.createBiquadFilter();
+  lpf.type = 'lowpass';
+  lpf.frequency.setValueAtTime(7200, startTime);
+
+  const env = ctx.createGain();
+  env.gain.setValueAtTime(0.0001, startTime);
+  env.gain.linearRampToValueAtTime(safeGain, startTime + 0.002);
+  env.gain.setValueAtTime(safeGain * 0.78, startTime + duration * 0.85);
+  env.gain.linearRampToValueAtTime(0.0001, endTime);
+
+  const panner = createStereoPanner(ctx, options?.pan ?? 0);
+  osc.connect(lpf);
+  lpf.connect(env);
+  env.connect(panner);
+  panner.connect(dest);
+
+  osc.start(startTime);
+  osc.stop(endTime + 0.015);
+}
+
+/**
+ * BOUNCY NES TRIANGLE + PULSE CHIPTUNE BASSLINE (UBC zone signature)
+ */
+function playChiptuneBass(
+  ctx: AudioContext,
+  dest: AudioNode,
+  res: SynthResources,
+  midi: number,
+  startTime: number,
+  duration: number,
+  gain: number
+): void {
+  const freq = midiToFreq(midi);
+  const endTime = startTime + duration + 0.025;
+  const safeGain = Math.max(0.001, gain);
+
+  // Classic NES triangle bass body
+  const tri = ctx.createOscillator();
+  tri.type = 'triangle';
+  tri.frequency.setValueAtTime(freq, startTime);
+
+  // Snappy 25% pulse octave harmonic bite
+  const pulse = ctx.createOscillator();
+  pulse.setPeriodicWave(res.pulse25Wave);
+  pulse.frequency.setValueAtTime(freq, startTime);
+
+  const pulseLpf = ctx.createBiquadFilter();
+  pulseLpf.type = 'lowpass';
+  pulseLpf.frequency.setValueAtTime(1650, startTime);
+  pulseLpf.frequency.exponentialRampToValueAtTime(420, endTime);
+
+  const pulseMix = ctx.createGain();
+  pulseMix.gain.value = 0.34;
+
+  const env = ctx.createGain();
+  env.gain.setValueAtTime(0.0001, startTime);
+  env.gain.linearRampToValueAtTime(safeGain, startTime + 0.003);
+  env.gain.setValueAtTime(safeGain * 0.85, startTime + duration);
+  env.gain.linearRampToValueAtTime(0.0001, endTime);
+
+  tri.connect(env);
+  pulse.connect(pulseLpf);
+  pulseLpf.connect(pulseMix);
+  pulseMix.connect(env);
+  env.connect(dest);
+
+  tri.start(startTime);
+  pulse.start(startTime);
+  tri.stop(endTime + 0.015);
+  pulse.stop(endTime + 0.015);
+}
+
+/**
+ * GRITTY DUBSTEP WOBBLE GROWL (UBC 8-Bit Rave drop fill signature):
+ * Bit-crushed / clipped LFO-wobbling bass growl!
+ */
+function playDubstepWobbleGrowl(
+  ctx: AudioContext,
+  dest: AudioNode,
+  res: SynthResources,
+  midi: number,
+  startTime: number,
+  duration: number,
+  gain: number,
+  wobbleRateHz: number
+): void {
+  const freq = midiToFreq(midi);
+  const endTime = startTime + duration + 0.05;
+  const safeGain = Math.max(0.001, gain);
+
+  const osc1 = ctx.createOscillator();
+  osc1.type = 'sawtooth';
+  osc1.frequency.setValueAtTime(freq, startTime);
+
+  const osc2 = ctx.createOscillator();
+  osc2.setPeriodicWave(res.pulse25Wave);
+  osc2.frequency.setValueAtTime(freq * 2.0, startTime);
+  osc2.detune.setValueAtTime(14, startTime);
+  const osc2Mix = ctx.createGain();
+  osc2Mix.gain.value = 0.45;
+
+  const bp = ctx.createBiquadFilter();
+  bp.type = 'lowpass';
+  bp.Q.value = 6.5;
+  bp.frequency.setValueAtTime(920, startTime);
+
+  const lfo = ctx.createOscillator();
+  lfo.type = 'sine';
+  lfo.frequency.setValueAtTime(wobbleRateHz, startTime);
+  const lfoGain = ctx.createGain();
+  lfoGain.gain.value = 720;
+  lfo.connect(lfoGain);
+  lfoGain.connect(bp.frequency);
+
+  const shaper = ctx.createWaveShaper();
+  shaper.curve = res.acidClipCurve;
+
+  const crush = ctx.createWaveShaper();
+  crush.curve = res.bitcrushCurve;
+
+  const env = ctx.createGain();
+  env.gain.setValueAtTime(0.0001, startTime);
+  env.gain.linearRampToValueAtTime(safeGain, startTime + 0.006);
+  env.gain.setValueAtTime(safeGain * 0.9, startTime + duration);
+  env.gain.exponentialRampToValueAtTime(0.0001, endTime);
+
+  osc1.connect(bp);
+  osc2.connect(osc2Mix);
+  osc2Mix.connect(bp);
+  bp.connect(shaper);
+  shaper.connect(crush);
+  crush.connect(env);
+  env.connect(dest);
+
+  osc1.start(startTime);
+  osc2.start(startTime);
+  lfo.start(startTime);
+  osc1.stop(endTime + 0.02);
+  osc2.stop(endTime + 0.02);
+  lfo.stop(endTime + 0.02);
+}
+
+/**
+ * BIT-CRUSHED 8-BIT METALLIC NOISE SNARE (UBC zone signature)
+ */
+function playBitcrushedSnare(
+  ctx: AudioContext,
+  dest: AudioNode,
+  res: SynthResources,
+  startTime: number,
+  gain: number
+): void {
+  const safeGain = Math.max(0.001, gain);
+  const dur = 0.135;
+
+  // 8-bit quantized noise burst
+  const src = ctx.createBufferSource();
+  src.buffer = res.whiteNoise;
+  const bp = ctx.createBiquadFilter();
+  bp.type = 'bandpass';
+  bp.frequency.setValueAtTime(2600, startTime);
+  bp.Q.value = 1.4;
+
+  const crush = ctx.createWaveShaper();
+  crush.curve = res.bitcrushCurve;
+
+  const nEnv = ctx.createGain();
+  nEnv.gain.setValueAtTime(0.0001, startTime);
+  nEnv.gain.linearRampToValueAtTime(safeGain * 0.85, startTime + 0.002);
+  nEnv.gain.exponentialRampToValueAtTime(0.0001, startTime + dur);
+
+  src.connect(bp);
+  bp.connect(crush);
+  crush.connect(nEnv);
+  nEnv.connect(dest);
+  src.start(startTime, safeNoiseOffset(res.whiteNoise, startTime, dur + 0.04), dur + 0.02);
+
+  // Retro descending 8-bit triangle pitch pop
+  const pop = ctx.createOscillator();
+  pop.type = 'triangle';
+  pop.frequency.setValueAtTime(420, startTime);
+  pop.frequency.exponentialRampToValueAtTime(115, startTime + 0.048);
+  const pEnv = ctx.createGain();
+  pEnv.gain.setValueAtTime(0.0001, startTime);
+  pEnv.gain.linearRampToValueAtTime(safeGain * 0.52, startTime + 0.002);
+  pEnv.gain.exponentialRampToValueAtTime(0.0001, startTime + 0.06);
+  pop.connect(pEnv);
+  pEnv.connect(dest);
+  pop.start(startTime);
+  pop.stop(startTime + 0.075);
+}
+
+/**
+ * ARCADE COIN PICKUP & RETRO LASER FX FILLS (UBC zone signature)
+ */
+function playArcadeFx(
+  ctx: AudioContext,
+  dest: AudioNode,
+  res: SynthResources,
+  startTime: number,
+  gain: number,
+  kind: 'coin' | 'arcadeLaser'
+): void {
+  const safeGain = Math.max(0.001, gain);
+
+  if (kind === 'coin') {
+    // Classic bright two-note arcade coin chime (B5 -> E6)
+    const osc = ctx.createOscillator();
+    osc.setPeriodicWave(res.pulse25Wave);
+    osc.frequency.setValueAtTime(midiToFreq(83), startTime); // B5
+    osc.frequency.setValueAtTime(midiToFreq(88), startTime + 0.068); // E6
+
+    const env = ctx.createGain();
+    env.gain.setValueAtTime(0.0001, startTime);
+    env.gain.linearRampToValueAtTime(safeGain, startTime + 0.003);
+    env.gain.setValueAtTime(safeGain * 0.9, startTime + 0.072);
+    env.gain.exponentialRampToValueAtTime(0.0001, startTime + 0.32);
+
+    const panner = createStereoPanner(ctx, 0.32);
+    osc.connect(env);
+    env.connect(panner);
+    panner.connect(dest);
+    osc.start(startTime);
+    osc.stop(startTime + 0.34);
+    return;
+  }
+
+  // Retro 8-bit arcade laser zap (stepped square pitch drop!)
+  const osc = ctx.createOscillator();
+  osc.setPeriodicWave(res.pulse12Wave);
+  osc.frequency.setValueAtTime(2200, startTime);
+  osc.frequency.exponentialRampToValueAtTime(180, startTime + 0.22);
+
+  const env = ctx.createGain();
+  env.gain.setValueAtTime(0.0001, startTime);
+  env.gain.linearRampToValueAtTime(safeGain, startTime + 0.004);
+  env.gain.exponentialRampToValueAtTime(0.0001, startTime + 0.23);
+
+  const panner = createStereoPanner(ctx, -0.3);
+  osc.connect(env);
+  env.connect(panner);
+  panner.connect(dest);
+  osc.start(startTime);
+  osc.stop(startTime + 0.25);
+}
+
+/**
+ * ROLLING 16TH-NOTE PLUCKY PROGRESSIVE TRANCE BASS (CONTACT zone signature):
+ * Tight deadmau5 / Eric Prydz rolling saw+sub bass pluck!
+ */
+function playTranceRollingBass(
+  ctx: AudioContext,
+  dest: AudioNode,
+  res: SynthResources,
+  midi: number,
+  startTime: number,
+  duration: number,
+  gain: number,
+  accent = 1.0
+): void {
+  const freq = midiToFreq(midi);
+  const endTime = startTime + duration + 0.03;
+  const safeGain = Math.max(0.001, gain);
+
+  const saw = ctx.createOscillator();
+  saw.type = 'sawtooth';
+  saw.frequency.setValueAtTime(freq, startTime);
+
+  const sub = ctx.createOscillator();
+  sub.type = 'sine';
+  sub.frequency.setValueAtTime(freq, startTime);
+
+  const lpf = ctx.createBiquadFilter();
+  lpf.type = 'lowpass';
+  lpf.Q.value = 2.4;
+  lpf.frequency.setValueAtTime(980 + accent * 1050, startTime);
+  lpf.frequency.exponentialRampToValueAtTime(180, startTime + Math.min(0.095, duration));
+
+  const shaper = ctx.createWaveShaper();
+  shaper.curve = res.softGlueCurve;
+
+  const sawEnv = ctx.createGain();
+  sawEnv.gain.setValueAtTime(0.0001, startTime);
+  sawEnv.gain.linearRampToValueAtTime(safeGain * 0.72, startTime + 0.003);
+  sawEnv.gain.exponentialRampToValueAtTime(0.0001, endTime);
+
+  const subEnv = ctx.createGain();
+  subEnv.gain.setValueAtTime(0.0001, startTime);
+  subEnv.gain.linearRampToValueAtTime(safeGain * 0.56, startTime + 0.004);
+  subEnv.gain.exponentialRampToValueAtTime(0.0001, endTime);
+
+  saw.connect(lpf);
+  lpf.connect(shaper);
+  shaper.connect(sawEnv);
+  sawEnv.connect(dest);
+
+  sub.connect(subEnv);
+  subEnv.connect(dest);
+
+  saw.start(startTime);
+  sub.start(startTime);
+  saw.stop(endTime + 0.015);
+  sub.stop(endTime + 0.015);
+}
+
+/**
+ * WARM RESONANT FILTER-OPENING PROGRESSIVE TRANCE CHORD PLUCK (CONTACT zone signature):
+ * Classic deadmau5 / Prydz emotional resonant chord stab whose cutoff blooms open across 4 bars!
+ */
+function playProgressiveChordPluck(
+  ctx: AudioContext,
+  dest: AudioNode,
+  notes: readonly number[],
+  startTime: number,
+  duration: number,
+  gain: number,
+  openness: number // 0..1 slowly opening over the 4-bar phrase!
+): void {
+  const safeGain = Math.max(0.001, gain);
+  const endTime = startTime + duration + 0.16;
+  const open = clamp(openness, 0, 1);
+
+  const chordBus = ctx.createGain();
+  chordBus.gain.value = 1;
+
+  const hpf = ctx.createBiquadFilter();
+  hpf.type = 'highpass';
+  hpf.frequency.setValueAtTime(175, startTime);
+
+  const lpf = ctx.createBiquadFilter();
+  lpf.type = 'lowpass';
+  lpf.Q.value = 2.6 + open * 1.4;
+  const peakCutoff = 920 + open * 4900;
+  const floorCutoff = 260 + open * 680;
+  lpf.frequency.setValueAtTime(peakCutoff, startTime);
+  lpf.frequency.exponentialRampToValueAtTime(floorCutoff, startTime + Math.min(0.24, duration + 0.08));
+
+  const env = ctx.createGain();
+  env.gain.setValueAtTime(0.0001, startTime);
+  env.gain.linearRampToValueAtTime(safeGain, startTime + 0.004);
+  env.gain.exponentialRampToValueAtTime(0.0001, endTime);
+
+  chordBus.connect(hpf);
+  hpf.connect(lpf);
+  lpf.connect(env);
+  env.connect(dest);
+
+  const perOscGain = 1 / Math.max(1, Math.sqrt(notes.length * 2));
+  for (let i = 0; i < notes.length; i += 1) {
+    const freq = midiToFreq(notes[i]);
+    const pan = notes.length > 1 ? ((i / (notes.length - 1)) * 2 - 1) * 0.65 : 0;
+    const panner = createStereoPanner(ctx, pan);
+    panner.connect(chordBus);
+
+    const oscA = ctx.createOscillator();
+    const oscB = ctx.createOscillator();
+    oscA.type = 'sawtooth';
+    oscB.type = 'sawtooth';
+    oscA.frequency.setValueAtTime(freq, startTime);
+    oscB.frequency.setValueAtTime(freq, startTime);
+    oscA.detune.setValueAtTime(-9, startTime);
+    oscB.detune.setValueAtTime(9, startTime);
+
+    const vGain = ctx.createGain();
+    vGain.gain.value = perOscGain;
+    oscA.connect(vGain);
+    oscB.connect(vGain);
+    vGain.connect(panner);
+
+    oscA.start(startTime);
+    oscB.start(startTime);
+    oscA.stop(endTime + 0.02);
+    oscB.stop(endTime + 0.02);
+  }
+}
+
+type SnareStyle = 'trapClap' | 'hardstyleClap' | 'dnbAcoustic' | 'futureSnare' | 'tranceClap';
+
+/**
+ * Multi-genre Snare / Clap Voice (Trap Clap, Hardstyle Military Clap, Acoustic DnB Snare,
+ * Bright Future Bass Snare, Silky Trance Clap)
  */
 function playTrapClapSnare(
   ctx: AudioContext,
@@ -491,21 +1939,22 @@ function playTrapClapSnare(
   const panner = createStereoPanner(ctx, pan);
   panner.connect(dest);
 
-  const isDnb = style === 'dnbSnare';
-  const isCyber = style === 'cyberSnare';
-  const isClap = style === 'trapClap';
+  const isDnb = style === 'dnbAcoustic';
+  const isFuture = style === 'futureSnare';
+  const isHardstyle = style === 'hardstyleClap';
+  const isClap = style === 'trapClap' || isHardstyle || style === 'tranceClap';
 
-  // 1. Pitched chest punch body
+  // 1. Pitched drum body
   const body = ctx.createOscillator();
   body.type = isDnb ? 'sine' : 'triangle';
-  const bodyStart = isDnb ? 275 : isCyber ? 245 : 220;
-  const bodyEnd = isDnb ? 170 : isCyber ? 132 : 118;
-  const bodyDur = isDnb ? 0.085 : 0.11;
+  const bodyStart = isDnb ? 295 : isFuture ? 265 : 220;
+  const bodyEnd = isDnb ? 185 : isFuture ? 148 : 118;
+  const bodyDur = isDnb ? 0.075 : 0.11;
   body.frequency.setValueAtTime(bodyStart, startTime);
-  body.frequency.exponentialRampToValueAtTime(bodyEnd, startTime + 0.036);
+  body.frequency.exponentialRampToValueAtTime(bodyEnd, startTime + 0.032);
 
   const bodyEnv = ctx.createGain();
-  const bodyLevel = isClap ? safeGain * 0.42 : isDnb ? safeGain * 0.72 : safeGain * 0.62;
+  const bodyLevel = isDnb ? safeGain * 0.78 : isClap ? safeGain * 0.36 : safeGain * 0.64;
   bodyEnv.gain.setValueAtTime(0.0001, startTime);
   bodyEnv.gain.linearRampToValueAtTime(bodyLevel, startTime + 0.002);
   bodyEnv.gain.exponentialRampToValueAtTime(0.0001, startTime + bodyDur);
@@ -515,24 +1964,30 @@ function playTrapClapSnare(
   body.start(startTime);
   body.stop(startTime + bodyDur + 0.02);
 
-  // 2. Micro-flam clap bursts (gives unmistakable snappy Trap/EDM clap smack)
-  const flamOffsets = isClap ? [0, 0.01, 0.021] : isCyber ? [0, 0.009] : [0];
+  // 2. Micro-flam clap / snare wire bursts
+  const flamOffsets = isHardstyle
+    ? [0, 0.008, 0.016, 0.024]
+    : isClap
+      ? [0, 0.01, 0.021]
+      : isFuture
+        ? [0, 0.008]
+        : [0];
   for (let i = 0; i < flamOffsets.length; i += 1) {
     const t0 = startTime + flamOffsets[i];
     const isLast = i === flamOffsets.length - 1;
-    const burstDecay = isLast ? (isCyber ? 0.21 : isDnb ? 0.12 : 0.155) : 0.022;
+    const burstDecay = isLast ? (isFuture ? 0.22 : isDnb ? 0.11 : isHardstyle ? 0.14 : 0.155) : 0.02;
 
     const src = ctx.createBufferSource();
     src.buffer = res.whiteNoise;
-    const offset = ((startTime + i * 0.19) * 1.43) % Math.max(0.2, res.whiteNoise.duration - 0.3);
+    const offset = safeNoiseOffset(res.whiteNoise, startTime + i * 0.19, burstDecay + 0.04);
 
     const hp = ctx.createBiquadFilter();
     hp.type = 'highpass';
-    hp.frequency.setValueAtTime(isDnb ? 950 : 720, t0);
+    hp.frequency.setValueAtTime(isDnb ? 1100 : isHardstyle ? 950 : 720, t0);
 
     const bp = ctx.createBiquadFilter();
     bp.type = 'bandpass';
-    bp.frequency.setValueAtTime(isDnb ? 2450 : isCyber ? 2100 : 1680, t0);
+    bp.frequency.setValueAtTime(isDnb ? 2800 : isFuture ? 2400 : isHardstyle ? 2050 : 1680, t0);
     bp.Q.value = isClap ? 1.35 : 0.9;
 
     const env = ctx.createGain();
@@ -548,16 +2003,15 @@ function playTrapClapSnare(
     src.start(t0, offset, burstDecay + 0.03);
   }
 
-  // 3. Crisp sizzle top crack
+  // 3. Crisp top-end sizzle crack
   const crackSrc = ctx.createBufferSource();
   crackSrc.buffer = res.whiteNoise;
-  const crackOffset = (startTime * 3.17) % Math.max(0.2, res.whiteNoise.duration - 0.2);
   const crackHp = ctx.createBiquadFilter();
   crackHp.type = 'highpass';
-  crackHp.frequency.setValueAtTime(4200, startTime);
+  crackHp.frequency.setValueAtTime(4400, startTime);
 
   const crackEnv = ctx.createGain();
-  const crackDecay = isCyber ? 0.14 : isDnb ? 0.08 : 0.075;
+  const crackDecay = isFuture ? 0.16 : isDnb ? 0.07 : 0.08;
   crackEnv.gain.setValueAtTime(0.0001, startTime);
   crackEnv.gain.linearRampToValueAtTime(safeGain * 0.34, startTime + 0.0015);
   crackEnv.gain.exponentialRampToValueAtTime(0.0001, startTime + crackDecay);
@@ -565,7 +2019,7 @@ function playTrapClapSnare(
   crackSrc.connect(crackHp);
   crackHp.connect(crackEnv);
   crackEnv.connect(panner);
-  crackSrc.start(startTime, crackOffset, crackDecay + 0.02);
+  crackSrc.start(startTime, safeNoiseOffset(res.whiteNoise, startTime + 0.7, crackDecay + 0.04), crackDecay + 0.02);
 }
 
 /**
@@ -592,7 +2046,7 @@ function playHiHat(
 
   const src = ctx.createBufferSource();
   src.buffer = res.whiteNoise;
-  const offset = (startTime * 2.71) % Math.max(0.2, res.whiteNoise.duration - 0.35);
+  const offset = safeNoiseOffset(res.whiteNoise, startTime, decay + 0.04);
 
   const hp = ctx.createBiquadFilter();
   hp.type = 'highpass';
@@ -649,22 +2103,19 @@ function playTrapHatRoll(
 interface SupersawOptions {
   gain: number;
   beatDur: number;
-  sidechainDepth?: number; // 0..0.95 rhythmic beat ducking
+  sidechainDepth?: number;
   cutoffStart?: number;
   cutoffPeak?: number;
   q?: number;
   detuneSpread?: number;
-  voices?: number; // 3..5 detuned saw voices per note
+  voices?: number;
   attack?: number;
   release?: number;
   panSpread?: number;
-  wobbleRateHz?: number;
 }
 
 /**
- * Sidechain-Pumped EDM Supersaw Chords:
- * 3-5 detuned sawtooth oscillators per note -> HPF (clean low end) -> resonant LPF envelope ->
- * rhythmic beat-locked sidechain pumping gain envelope!
+ * Sidechain-Pumped Lush Supersaw Atmosphere Pad (used cleanly in Liquid DnB & Progressive Trance)
  */
 function playSupersawChord(
   ctx: AudioContext,
@@ -675,45 +2126,29 @@ function playSupersawChord(
   opts: SupersawOptions
 ): void {
   const voiceCount = clamp(Math.round(opts.voices ?? 3), 3, 5);
-  const detuneSpread = opts.detuneSpread ?? 20;
-  const attack = opts.attack ?? 0.015;
-  const release = opts.release ?? 0.18;
+  const detuneSpread = opts.detuneSpread ?? 18;
+  const attack = opts.attack ?? 0.025;
+  const release = opts.release ?? 0.22;
   const endTime = startTime + duration + release;
-  const panSpread = opts.panSpread ?? 0.68;
-  const sidechainDepth = clamp(opts.sidechainDepth ?? 0.72, 0, 0.94);
+  const panSpread = opts.panSpread ?? 0.72;
+  const sidechainDepth = clamp(opts.sidechainDepth ?? 0.65, 0, 0.92);
 
   const chordBus = ctx.createGain();
   chordBus.gain.value = 1;
 
-  // Highpass out below 150Hz so kick & 808 sub stay massive and uncluttered
   const hpf = ctx.createBiquadFilter();
   hpf.type = 'highpass';
-  hpf.frequency.setValueAtTime(155, startTime);
+  hpf.frequency.setValueAtTime(175, startTime);
 
   const lpf = ctx.createBiquadFilter();
   lpf.type = 'lowpass';
-  lpf.Q.value = opts.q ?? 1.4;
+  lpf.Q.value = opts.q ?? 1.2;
   const cutStart = Math.max(220, opts.cutoffStart ?? 900);
-  const cutPeak = Math.max(400, opts.cutoffPeak ?? 5200);
+  const cutPeak = Math.max(400, opts.cutoffPeak ?? 4200);
   lpf.frequency.setValueAtTime(cutStart, startTime);
-  lpf.frequency.exponentialRampToValueAtTime(cutPeak, startTime + Math.min(duration * 0.45, attack + 0.09));
-  lpf.frequency.exponentialRampToValueAtTime(Math.max(280, cutPeak * 0.55), endTime);
+  lpf.frequency.exponentialRampToValueAtTime(cutPeak, startTime + Math.min(duration * 0.5, attack + 0.14));
+  lpf.frequency.exponentialRampToValueAtTime(Math.max(280, cutPeak * 0.6), endTime);
 
-  // Optional Future Bass filter flutter LFO
-  let wobbleLfo: OscillatorNode | null = null;
-  if (opts.wobbleRateHz && opts.wobbleRateHz > 0) {
-    wobbleLfo = ctx.createOscillator();
-    wobbleLfo.type = 'sine';
-    wobbleLfo.frequency.setValueAtTime(opts.wobbleRateHz, startTime);
-    const wobbleDepth = ctx.createGain();
-    wobbleDepth.gain.value = Math.min(1800, cutPeak * 0.34);
-    wobbleLfo.connect(wobbleDepth);
-    wobbleDepth.connect(lpf.frequency);
-    wobbleLfo.start(startTime);
-    wobbleLfo.stop(endTime + 0.02);
-  }
-
-  // Main chord amp envelope
   const ampEnv = ctx.createGain();
   const safeGain = Math.max(0.001, opts.gain);
   ampEnv.gain.setValueAtTime(0.0001, startTime);
@@ -721,12 +2156,11 @@ function playSupersawChord(
   ampEnv.gain.setValueAtTime(safeGain * 0.92, startTime + duration);
   ampEnv.gain.linearRampToValueAtTime(0.0001, endTime);
 
-  // Sidechain pumping ducking node synced to beatDur
   const pumpGain = ctx.createGain();
   pumpGain.gain.setValueAtTime(1.0, startTime);
   if (sidechainDepth > 0.02 && opts.beatDur > 0.08) {
-    const duckFloor = Math.max(0.06, 1 - sidechainDepth);
-    const recoverTime = opts.beatDur * 0.54;
+    const duckFloor = Math.max(0.08, 1 - sidechainDepth);
+    const recoverTime = opts.beatDur * 0.56;
     for (let t = startTime; t < startTime + duration - 0.01; t += opts.beatDur) {
       pumpGain.gain.setValueAtTime(duckFloor, t);
       pumpGain.gain.linearRampToValueAtTime(1.0, Math.min(endTime, t + recoverTime));
@@ -744,7 +2178,7 @@ function playSupersawChord(
   for (let n = 0; n < notes.length; n += 1) {
     const freq = midiToFreq(notes[n]);
     for (let v = 0; v < voiceCount; v += 1) {
-      const ratio = voiceCount > 1 ? (v / (voiceCount - 1)) * 2 - 1 : 0; // -1..+1
+      const ratio = voiceCount > 1 ? (v / (voiceCount - 1)) * 2 - 1 : 0;
       const osc = ctx.createOscillator();
       osc.type = 'sawtooth';
       osc.frequency.setValueAtTime(freq, startTime);
@@ -752,8 +2186,8 @@ function playSupersawChord(
 
       const vGain = ctx.createGain();
       vGain.gain.value = perOscGain;
-
       const panner = createStereoPanner(ctx, ratio * panSpread);
+
       osc.connect(vGain);
       vGain.connect(panner);
       panner.connect(chordBus);
@@ -765,229 +2199,16 @@ function playSupersawChord(
 }
 
 /**
- * Bouncy Future House / Electro FM Slap Bass:
- * Sine carrier + 2x harmonic FM modulator with fast percussive index decay + sub body.
+ * Dark Phonk Minor Stab & Soaring Trance Shimmer Pluck
  */
-function playFmSlapBass(
-  ctx: AudioContext,
-  dest: AudioNode,
-  res: SynthResources,
-  midi: number,
-  startTime: number,
-  duration: number,
-  gain: number,
-  accent = 1.0
-): void {
-  const freq = midiToFreq(midi);
-  const endTime = startTime + duration + 0.045;
-  const safeGain = Math.max(0.001, gain);
-
-  const carrier = ctx.createOscillator();
-  carrier.type = 'sine';
-  carrier.frequency.setValueAtTime(freq, startTime);
-
-  const mod = ctx.createOscillator();
-  mod.type = 'triangle';
-  mod.frequency.setValueAtTime(freq * 2, startTime);
-
-  const modGain = ctx.createGain();
-  modGain.gain.setValueAtTime(freq * (2.6 + accent * 2.1), startTime);
-  modGain.gain.exponentialRampToValueAtTime(Math.max(10, freq * 0.25), startTime + Math.min(0.11, duration * 0.8));
-
-  const sawLayer = ctx.createOscillator();
-  sawLayer.type = 'sawtooth';
-  sawLayer.frequency.setValueAtTime(freq, startTime);
-  const sawMix = ctx.createGain();
-  sawMix.gain.value = 0.24;
-
-  const filter = ctx.createBiquadFilter();
-  filter.type = 'lowpass';
-  filter.Q.value = 2.6;
-  filter.frequency.setValueAtTime(1650 + accent * 1200, startTime);
-  filter.frequency.exponentialRampToValueAtTime(240, startTime + Math.min(0.14, duration));
-
-  const shaper = ctx.createWaveShaper();
-  shaper.curve = res.softGlueCurve;
-
-  const env = ctx.createGain();
-  env.gain.setValueAtTime(0.0001, startTime);
-  env.gain.linearRampToValueAtTime(safeGain, startTime + 0.004);
-  env.gain.exponentialRampToValueAtTime(Math.max(0.0002, safeGain * 0.52), startTime + duration);
-  env.gain.linearRampToValueAtTime(0.0001, endTime);
-
-  mod.connect(modGain);
-  modGain.connect(carrier.frequency);
-  carrier.connect(filter);
-  sawLayer.connect(sawMix);
-  sawMix.connect(filter);
-  filter.connect(shaper);
-  shaper.connect(env);
-  env.connect(dest);
-
-  carrier.start(startTime);
-  mod.start(startTime);
-  sawLayer.start(startTime);
-  carrier.stop(endTime + 0.02);
-  mod.stop(endTime + 0.02);
-  sawLayer.stop(endTime + 0.02);
-}
-
-/**
- * Gritty TB-303 Acid Bassline:
- * Saw/Square oscillator with slide + high-Q resonant filter zap + acid hard-clip saturation.
- */
-function playAcid303Bass(
-  ctx: AudioContext,
-  dest: AudioNode,
-  res: SynthResources,
-  midi: number,
-  startTime: number,
-  duration: number,
-  gain: number,
-  options?: {
-    accent?: boolean;
-    glideFromMidi?: number;
-    wave?: OscillatorType;
-  }
-): void {
-  const freq = midiToFreq(midi);
-  const accent = options?.accent ?? false;
-  const endTime = startTime + duration + 0.04;
-  const safeGain = Math.max(0.001, gain);
-
-  const osc = ctx.createOscillator();
-  osc.type = options?.wave ?? 'sawtooth';
-  if (options?.glideFromMidi !== undefined) {
-    osc.frequency.setValueAtTime(midiToFreq(options.glideFromMidi), startTime);
-    osc.frequency.exponentialRampToValueAtTime(freq, startTime + Math.min(0.065, duration * 0.65));
-  } else {
-    osc.frequency.setValueAtTime(freq, startTime);
-  }
-
-  const filter = ctx.createBiquadFilter();
-  filter.type = 'lowpass';
-  filter.Q.value = accent ? 11.5 : 7.2;
-  filter.frequency.setValueAtTime(accent ? 3400 : 1650, startTime);
-  filter.frequency.exponentialRampToValueAtTime(accent ? 320 : 210, startTime + Math.min(0.16, duration * 0.95));
-
-  const preDrive = ctx.createGain();
-  preDrive.gain.value = accent ? 2.1 : 1.45;
-
-  const shaper = ctx.createWaveShaper();
-  shaper.curve = res.acidClipCurve;
-  shaper.oversample = '2x';
-
-  const env = ctx.createGain();
-  env.gain.setValueAtTime(0.0001, startTime);
-  env.gain.linearRampToValueAtTime(safeGain, startTime + 0.004);
-  env.gain.setValueAtTime(safeGain * 0.78, startTime + duration);
-  env.gain.linearRampToValueAtTime(0.0001, endTime);
-
-  osc.connect(filter);
-  filter.connect(preDrive);
-  preDrive.connect(shaper);
-  shaper.connect(env);
-  env.connect(dest);
-
-  osc.start(startTime);
-  osc.stop(endTime + 0.02);
-}
-
-/**
- * Warm Rolling Liquid DnB Reese Bass:
- * 3 detuned sawtooth oscillators + clean sub sine -> sweeping warm resonant lowpass + soft tube glue.
- */
-function playReeseBass(
-  ctx: AudioContext,
-  dest: AudioNode,
-  res: SynthResources,
-  midi: number,
-  startTime: number,
-  duration: number,
-  gain: number,
-  glideFromMidi?: number
-): void {
-  const freq = midiToFreq(midi);
-  const fromFreq = glideFromMidi !== undefined ? midiToFreq(glideFromMidi) : freq;
-  const endTime = startTime + duration + 0.14;
-  const safeGain = Math.max(0.001, gain);
-
-  const detunes = [-17, 0, 17];
-  const sawSum = ctx.createGain();
-  sawSum.gain.value = 0.45;
-
-  for (let i = 0; i < detunes.length; i += 1) {
-    const osc = ctx.createOscillator();
-    osc.type = 'sawtooth';
-    osc.detune.setValueAtTime(detunes[i], startTime);
-    if (glideFromMidi !== undefined) {
-      osc.frequency.setValueAtTime(fromFreq, startTime);
-      osc.frequency.exponentialRampToValueAtTime(freq, startTime + 0.09);
-    } else {
-      osc.frequency.setValueAtTime(freq, startTime);
-    }
-    osc.connect(sawSum);
-    osc.start(startTime);
-    osc.stop(endTime + 0.02);
-  }
-
-  const filter = ctx.createBiquadFilter();
-  filter.type = 'lowpass';
-  filter.Q.value = 2.2;
-  filter.frequency.setValueAtTime(260, startTime);
-  filter.frequency.exponentialRampToValueAtTime(720, startTime + Math.min(0.28, duration * 0.45));
-  filter.frequency.exponentialRampToValueAtTime(220, endTime);
-
-  const shaper = ctx.createWaveShaper();
-  shaper.curve = res.softGlueCurve;
-
-  const env = ctx.createGain();
-  env.gain.setValueAtTime(0.0001, startTime);
-  env.gain.linearRampToValueAtTime(safeGain, startTime + 0.018);
-  env.gain.setValueAtTime(safeGain * 0.88, startTime + duration);
-  env.gain.linearRampToValueAtTime(0.0001, endTime);
-
-  sawSum.connect(filter);
-  filter.connect(shaper);
-  shaper.connect(env);
-  env.connect(dest);
-
-  // Clean low sub-sine reinforcement
-  const sub = ctx.createOscillator();
-  sub.type = 'sine';
-  const subFreq = freq > 72 ? freq * 0.5 : freq;
-  const subFromFreq = fromFreq > 72 ? fromFreq * 0.5 : fromFreq;
-  if (glideFromMidi !== undefined) {
-    sub.frequency.setValueAtTime(subFromFreq, startTime);
-    sub.frequency.exponentialRampToValueAtTime(subFreq, startTime + 0.09);
-  } else {
-    sub.frequency.setValueAtTime(subFreq, startTime);
-  }
-  const subEnv = ctx.createGain();
-  subEnv.gain.setValueAtTime(0.0001, startTime);
-  subEnv.gain.linearRampToValueAtTime(safeGain * 0.65, startTime + 0.014);
-  subEnv.gain.setValueAtTime(safeGain * 0.6, startTime + duration);
-  subEnv.gain.linearRampToValueAtTime(0.0001, endTime);
-
-  sub.connect(subEnv);
-  subEnv.connect(dest);
-  sub.start(startTime);
-  sub.stop(endTime + 0.02);
-}
-
-type LeadPluckStyle = 'edmPluck' | 'futureArp' | 'chiptuneLead' | 'forestBell' | 'darkStab';
-
-/**
- * Bright EDM Pluck / Glittering Future Arp / 16-Bit M68K Chiptune Lead / Organic Forest Bell / Dark Phonk Stab
- */
-function playEdmLeadPluck(
+function playAccentSynth(
   ctx: AudioContext,
   dest: AudioNode,
   midi: number,
   startTime: number,
   duration: number,
   gain: number,
-  style: LeadPluckStyle,
+  style: 'darkStab' | 'tranceLead',
   pan = 0
 ): void {
   const freq = midiToFreq(midi);
@@ -995,204 +2216,44 @@ function playEdmLeadPluck(
   const panner = createStereoPanner(ctx, pan);
   panner.connect(dest);
 
-  if (style === 'chiptuneLead') {
-    // High-voltage Motorola 68K dual square-wave arpeggio / lead
-    const endTime = startTime + duration + 0.035;
-    const sq1 = ctx.createOscillator();
-    const sq2 = ctx.createOscillator();
-    sq1.type = 'square';
-    sq2.type = 'square';
-    sq1.frequency.setValueAtTime(freq, startTime);
-    sq2.frequency.setValueAtTime(freq, startTime);
-    sq1.detune.setValueAtTime(-5, startTime);
-    sq2.detune.setValueAtTime(6, startTime);
-
-    const filter = ctx.createBiquadFilter();
-    filter.type = 'lowpass';
-    filter.Q.value = 1.6;
-    filter.frequency.setValueAtTime(4800, startTime);
-    filter.frequency.exponentialRampToValueAtTime(1650, endTime);
-
-    const env = ctx.createGain();
-    env.gain.setValueAtTime(0.0001, startTime);
-    env.gain.linearRampToValueAtTime(safeGain, startTime + 0.003);
-    env.gain.exponentialRampToValueAtTime(Math.max(0.0002, safeGain * 0.42), startTime + duration);
-    env.gain.linearRampToValueAtTime(0.0001, endTime);
-
-    sq1.connect(filter);
-    sq2.connect(filter);
-    filter.connect(env);
-    env.connect(panner);
-
-    sq1.start(startTime);
-    sq2.start(startTime);
-    sq1.stop(endTime + 0.02);
-    sq2.stop(endTime + 0.02);
-    return;
-  }
-
-  if (style === 'forestBell') {
-    // Uplifting organic Liquid DnB forest marimba-bell pluck
-    const endTime = startTime + duration + 0.22;
-    const carrier = ctx.createOscillator();
-    const mod = ctx.createOscillator();
-    const shimmer = ctx.createOscillator();
-    carrier.type = 'sine';
-    mod.type = 'sine';
-    shimmer.type = 'triangle';
-
-    carrier.frequency.setValueAtTime(freq, startTime);
-    mod.frequency.setValueAtTime(freq * 3.0, startTime);
-    shimmer.frequency.setValueAtTime(freq * 2.0, startTime);
-
-    const modGain = ctx.createGain();
-    modGain.gain.setValueAtTime(freq * 1.6, startTime);
-    modGain.gain.exponentialRampToValueAtTime(1, startTime + 0.048);
-
-    const shimmerEnv = ctx.createGain();
-    shimmerEnv.gain.setValueAtTime(0.0001, startTime);
-    shimmerEnv.gain.linearRampToValueAtTime(safeGain * 0.24, startTime + 0.004);
-    shimmerEnv.gain.exponentialRampToValueAtTime(0.0001, startTime + Math.min(0.24, duration * 0.85));
-
-    const env = ctx.createGain();
-    env.gain.setValueAtTime(0.0001, startTime);
-    env.gain.linearRampToValueAtTime(safeGain, startTime + 0.004);
-    env.gain.exponentialRampToValueAtTime(0.0001, endTime);
-
-    mod.connect(modGain);
-    modGain.connect(carrier.frequency);
-    carrier.connect(env);
-    shimmer.connect(shimmerEnv);
-    env.connect(panner);
-    shimmerEnv.connect(panner);
-
-    carrier.start(startTime);
-    mod.start(startTime);
-    shimmer.start(startTime);
-    carrier.stop(endTime + 0.02);
-    mod.stop(startTime + 0.07);
-    shimmer.stop(endTime + 0.02);
-    return;
-  }
-
-  if (style === 'futureArp') {
-    // Glittering Tokyo J-Electronic bell-saw hybrid arpeggio
-    const endTime = startTime + duration + 0.14;
-    const oscA = ctx.createOscillator();
-    const oscB = ctx.createOscillator();
-    oscA.type = 'sawtooth';
-    oscB.type = 'sine';
-    oscA.frequency.setValueAtTime(freq, startTime);
-    oscB.frequency.setValueAtTime(freq * 2, startTime);
-    oscA.detune.setValueAtTime(7, startTime);
-
-    const bGain = ctx.createGain();
-    bGain.gain.value = 0.36;
-
-    const filter = ctx.createBiquadFilter();
-    filter.type = 'lowpass';
-    filter.Q.value = 2.0;
-    filter.frequency.setValueAtTime(6400, startTime);
-    filter.frequency.exponentialRampToValueAtTime(1250, endTime);
-
-    const env = ctx.createGain();
-    env.gain.setValueAtTime(0.0001, startTime);
-    env.gain.linearRampToValueAtTime(safeGain, startTime + 0.003);
-    env.gain.exponentialRampToValueAtTime(0.0001, endTime);
-
-    oscA.connect(filter);
-    oscB.connect(bGain);
-    bGain.connect(filter);
-    filter.connect(env);
-    env.connect(panner);
-
-    oscA.start(startTime);
-    oscB.start(startTime);
-    oscA.stop(endTime + 0.02);
-    oscB.stop(endTime + 0.02);
-    return;
-  }
-
-  if (style === 'darkStab') {
-    // Haunting dark Phonk brass/synth minor stab
-    const endTime = startTime + duration + 0.24;
-    const osc1 = ctx.createOscillator();
-    const osc2 = ctx.createOscillator();
-    osc1.type = 'sawtooth';
-    osc2.type = 'sawtooth';
-    osc1.frequency.setValueAtTime(freq, startTime);
-    osc2.frequency.setValueAtTime(freq, startTime);
-    osc1.detune.setValueAtTime(-12, startTime);
-    osc2.detune.setValueAtTime(12, startTime);
-
-    const filter = ctx.createBiquadFilter();
-    filter.type = 'lowpass';
-    filter.Q.value = 2.2;
-    filter.frequency.setValueAtTime(1650, startTime);
-    filter.frequency.exponentialRampToValueAtTime(420, endTime);
-
-    const env = ctx.createGain();
-    env.gain.setValueAtTime(0.0001, startTime);
-    env.gain.linearRampToValueAtTime(safeGain, startTime + 0.015);
-    env.gain.exponentialRampToValueAtTime(0.0001, endTime);
-
-    osc1.connect(filter);
-    osc2.connect(filter);
-    filter.connect(env);
-    env.connect(panner);
-
-    osc1.start(startTime);
-    osc2.start(startTime);
-    osc1.stop(endTime + 0.02);
-    osc2.stop(endTime + 0.02);
-    return;
-  }
-
-  // 'edmPluck' — bright punchy festival EDM / Progressive House synth pluck
-  const endTime = startTime + duration + 0.16;
+  const endTime = startTime + duration + (style === 'darkStab' ? 0.24 : 0.18);
   const osc1 = ctx.createOscillator();
   const osc2 = ctx.createOscillator();
-  const osc3 = ctx.createOscillator();
   osc1.type = 'sawtooth';
-  osc2.type = 'sawtooth';
-  osc3.type = 'triangle';
+  osc2.type = style === 'tranceLead' ? 'triangle' : 'sawtooth';
   osc1.frequency.setValueAtTime(freq, startTime);
-  osc2.frequency.setValueAtTime(freq, startTime);
-  osc3.frequency.setValueAtTime(freq * 2, startTime);
-  osc1.detune.setValueAtTime(-10, startTime);
-  osc2.detune.setValueAtTime(10, startTime);
+  osc2.frequency.setValueAtTime(style === 'tranceLead' ? freq * 2 : freq, startTime);
+  osc1.detune.setValueAtTime(-11, startTime);
+  osc2.detune.setValueAtTime(11, startTime);
 
-  const octGain = ctx.createGain();
-  octGain.gain.value = 0.22;
+  const osc2Mix = ctx.createGain();
+  osc2Mix.gain.value = style === 'tranceLead' ? 0.28 : 1.0;
 
   const filter = ctx.createBiquadFilter();
   filter.type = 'lowpass';
-  filter.Q.value = 2.4;
-  filter.frequency.setValueAtTime(5800, startTime);
-  filter.frequency.exponentialRampToValueAtTime(640, startTime + Math.min(0.22, duration + 0.08));
+  filter.Q.value = style === 'tranceLead' ? 2.2 : 2.0;
+  filter.frequency.setValueAtTime(style === 'tranceLead' ? 5400 : 1550, startTime);
+  filter.frequency.exponentialRampToValueAtTime(style === 'tranceLead' ? 920 : 380, endTime);
 
   const env = ctx.createGain();
   env.gain.setValueAtTime(0.0001, startTime);
-  env.gain.linearRampToValueAtTime(safeGain, startTime + 0.004);
+  env.gain.linearRampToValueAtTime(safeGain, startTime + (style === 'darkStab' ? 0.016 : 0.005));
   env.gain.exponentialRampToValueAtTime(0.0001, endTime);
 
   osc1.connect(filter);
-  osc2.connect(filter);
-  osc3.connect(octGain);
-  octGain.connect(filter);
+  osc2.connect(osc2Mix);
+  osc2Mix.connect(filter);
   filter.connect(env);
   env.connect(panner);
 
   osc1.start(startTime);
   osc2.start(startTime);
-  osc3.start(startTime);
   osc1.stop(endTime + 0.02);
   osc2.stop(endTime + 0.02);
-  osc3.stop(endTime + 0.02);
 }
 
 /**
- * Supersonic Laser / EDM Riser / Downbeat Crash FX for Bar 4 builds & Bar 1 drops
+ * Supersonic Laser / Target-Lock Ping / EDM Riser / Downbeat Crash FX
  */
 function playFxEvent(
   ctx: AudioContext,
@@ -1201,21 +2262,46 @@ function playFxEvent(
   startTime: number,
   duration: number,
   gain: number,
-  kind: 'riser' | 'laser' | 'crash'
+  kind: 'riser' | 'laser' | 'crash' | 'targetLock'
 ): void {
   const safeGain = Math.max(0.001, gain);
+
+  if (kind === 'targetLock') {
+    // Tactical twin-beep radar target-lock fill (VIETTEL Hardstyle signature)
+    const freqs = [1568, 2093];
+    for (let i = 0; i < freqs.length; i += 1) {
+      const t0 = startTime + i * 0.065;
+      const osc = ctx.createOscillator();
+      osc.type = 'square';
+      osc.frequency.setValueAtTime(freqs[i], t0);
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(freqs[i], t0);
+      bp.Q.value = 3.0;
+      const env = ctx.createGain();
+      env.gain.setValueAtTime(0.0001, t0);
+      env.gain.linearRampToValueAtTime(safeGain, t0 + 0.003);
+      env.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.055);
+      osc.connect(bp);
+      bp.connect(env);
+      env.connect(dest);
+      osc.start(t0);
+      osc.stop(t0 + 0.07);
+    }
+    return;
+  }
 
   if (kind === 'laser') {
     const endTime = startTime + duration;
     const osc = ctx.createOscillator();
     osc.type = 'sawtooth';
-    osc.frequency.setValueAtTime(2400, startTime);
+    osc.frequency.setValueAtTime(2600, startTime);
     osc.frequency.exponentialRampToValueAtTime(110, endTime);
 
     const bp = ctx.createBiquadFilter();
     bp.type = 'bandpass';
-    bp.Q.value = 3.2;
-    bp.frequency.setValueAtTime(2200, startTime);
+    bp.Q.value = 3.4;
+    bp.frequency.setValueAtTime(2400, startTime);
     bp.frequency.exponentialRampToValueAtTime(260, endTime);
 
     const env = ctx.createGain();
@@ -1246,7 +2332,7 @@ function playFxEvent(
     src.connect(hp);
     hp.connect(env);
     env.connect(dest);
-    src.start(startTime, 0.1, duration + 0.04);
+    src.start(startTime, safeNoiseOffset(res.whiteNoise, startTime, duration + 0.05), duration + 0.04);
     return;
   }
 
@@ -1263,13 +2349,13 @@ function playFxEvent(
 
   const noiseEnv = ctx.createGain();
   noiseEnv.gain.setValueAtTime(0.0001, startTime);
-  noiseEnv.gain.exponentialRampToValueAtTime(safeGain, endTime - 0.012);
+  noiseEnv.gain.exponentialRampToValueAtTime(safeGain, Math.max(startTime + 0.02, endTime - 0.012));
   noiseEnv.gain.linearRampToValueAtTime(0.0001, endTime + 0.01);
 
   src.connect(bp);
   bp.connect(noiseEnv);
   noiseEnv.connect(dest);
-  src.start(startTime, 0.05, duration + 0.04);
+  src.start(startTime, safeNoiseOffset(res.whiteNoise, startTime, duration + 0.05), duration + 0.04);
 
   const pitchOsc = ctx.createOscillator();
   pitchOsc.type = 'sawtooth';
@@ -1282,7 +2368,7 @@ function playFxEvent(
 
   const pEnv = ctx.createGain();
   pEnv.gain.setValueAtTime(0.0001, startTime);
-  pEnv.gain.exponentialRampToValueAtTime(safeGain * 0.45, endTime - 0.012);
+  pEnv.gain.exponentialRampToValueAtTime(safeGain * 0.42, Math.max(startTime + 0.02, endTime - 0.012));
   pEnv.gain.linearRampToValueAtTime(0.0001, endTime + 0.01);
 
   pitchOsc.connect(pLpf);
@@ -1293,7 +2379,7 @@ function playFxEvent(
 }
 
 /* ============================================================================
-   7 DISTINCT PHONK & EDM 4-BAR COMPOSITIONS (64-STEP LOOPS + A/B PHRASING)
+   7 RADICALLY DISTINCT SUBGENRE COMPOSITIONS (64-STEP LOOPS + A/B PHRASING)
    ============================================================================ */
 
 function scheduleZoneStep(
@@ -1313,17 +2399,17 @@ function scheduleZoneStep(
 
   switch (zone) {
     /* ------------------------------------------------------------------------
-       1. HERO — "Silicon Phonk" (Drift Phonk, 132 BPM, F minor)
-       Iconic dark Memphis/Drift Phonk cowbell hook, clipped 808 bass slides,
-       punchy kick + trap snare, 16th/32nd hat rolls, dark minor stab pad.
+       1. HERO — "Silicon Phonk" (Dark Drift Phonk, 130 BPM, F Minor)
+       Pure dark Drift Phonk: iconic distorted TR-808 cowbell Memphis riff,
+       booming saturated 808 sub bass glides, HALF-TIME trap clap/snare on
+       beat 3 (step 8), rapid 32nd-note trap hi-hat rolls.
        ------------------------------------------------------------------------ */
     case 'hero': {
-      // Bar 1 crash on cycle turn
       if (step === 0 && totalStep > 0) {
-        playFxEvent(ctx, dest, res, time, 0.72, 0.16, 'crash');
+        playFxEvent(ctx, dest, res, time, 0.7, 0.15, 'crash');
       }
 
-      // Dark minor stab pad underneath (Fm -> Dbmaj7 -> Bbm -> C7b9)
+      // Moody dark F-minor brass/synth stab underneath bar downbeats
       if (stepInBar === 0) {
         const darkChords: readonly (readonly number[])[] = [
           [48, 53, 56, 60], // Fm
@@ -1333,20 +2419,20 @@ function scheduleZoneStep(
         ];
         const chord = darkChords[bar];
         for (let i = 0; i < chord.length; i += 1) {
-          playEdmLeadPluck(
+          playAccentSynth(
             ctx,
             dest,
             chord[i],
             time,
-            stepDur * 7.5,
-            0.055,
+            stepDur * 7.2,
+            0.052,
             'darkStab',
             ((i / (chord.length - 1)) * 2 - 1) * 0.5
           );
         }
       }
 
-      // Iconic Drift Phonk TR-808 Cowbell Melody (catchy Memphis syncopation)
+      // Iconic TR-808 Distorted Cowbell Melody (swaggering Memphis drift riff!)
       const cowbellBarsA: readonly Record<number, number>[] = [
         { 0: 77, 3: 80, 6: 79, 8: 77, 10: 72, 12: 77, 14: 80 }, // F5 Ab5 G5 F5 C5 F5 Ab5
         { 0: 85, 2: 84, 4: 80, 6: 79, 8: 77, 11: 75, 14: 77 }, // Db6 C6 Ab5 G5 F5 Eb5 F5
@@ -1362,20 +2448,20 @@ function scheduleZoneStep(
       const cowNote = (cycle === 0 ? cowbellBarsA : cowbellBarsB)[bar][stepInBar];
       if (cowNote !== undefined) {
         const isAccent = stepInBar === 0 || stepInBar === 8;
-        playPhonkCowbell(ctx, dest, res, cowNote, time, stepDur * (isAccent ? 1.8 : 1.35), isAccent ? 0.34 : 0.27, {
-          pan: (stepInBar % 4 === 0 ? -0.14 : 0.14),
-          drive: 1.55,
-          q: 2.6,
+        playPhonkCowbell(ctx, dest, res, cowNote, time, stepDur * (isAccent ? 1.85 : 1.4), isAccent ? 0.35 : 0.28, {
+          pan: stepInBar % 4 === 0 ? -0.15 : 0.15,
+          drive: 1.6,
+          q: 2.65,
         });
       }
 
-      // Heavy Clipped 808 Sub Bass with Iconic Octave Slides
+      // Booming Saturated 808 Sub Bass with Iconic Memphis Octave Glides
       const bassNotes: Record<number, { midi: number; dur: number; glideFrom?: number }> =
         bar === 0
           ? {
               0: { midi: 29, dur: 5.5 }, // F1 booming sub
               6: { midi: 29, dur: 3.5 },
-              10: { midi: 41, dur: 2.5, glideFrom: 29 }, // F1 -> F2 slide!
+              10: { midi: 41, dur: 2.6, glideFrom: 29 }, // F1 -> F2 slide!
               14: { midi: 32, dur: 1.8 }, // Ab1
             }
           : bar === 1
@@ -1389,28 +2475,28 @@ function scheduleZoneStep(
               ? {
                   0: { midi: 34, dur: 5.5 }, // Bb1
                   6: { midi: 34, dur: 3.5 },
-                  10: { midi: 46, dur: 2.2, glideFrom: 34 }, // Bb1 -> Bb2 slide!
+                  10: { midi: 46, dur: 2.3, glideFrom: 34 }, // Bb1 -> Bb2 slide!
                   14: { midi: 34, dur: 1.8 },
                 }
               : {
                   0: { midi: 36, dur: 5.5 }, // C2
                   6: { midi: 36, dur: 3.2 },
                   10: { midi: 31, dur: 2.5 }, // G1
-                  13: { midi: 48, dur: 2.4, glideFrom: 36 }, // dramatic bar-4 C2->C3 slide!
+                  13: { midi: 48, dur: 2.6, glideFrom: 36 }, // dramatic bar-4 C2->C3 slide!
                 };
       const bEv = bassNotes[stepInBar];
       if (bEv) {
         play808Bass(ctx, dest, res, bEv.midi, time, stepDur * bEv.dur, {
-          gain: 0.42,
-          drive: 2.2,
+          gain: 0.43,
+          drive: 2.35,
           cutoff: 540,
           glideFromMidi: bEv.glideFrom,
           glideTime: stepDur * 0.85,
-          cleanSubMix: 0.46,
+          cleanSubMix: 0.48,
         });
       }
 
-      // Hard-hitting Drift Phonk Kick
+      // Half-Time Drift Phonk Kick
       const isKick =
         stepInBar === 0 ||
         stepInBar === 6 ||
@@ -1427,22 +2513,22 @@ function scheduleZoneStep(
         });
       }
 
-      // Snappy Trap Clap / Snare on 2 & 4 + Bar 4 fill
-      if (stepInBar === 4 || stepInBar === 12) {
-        playTrapClapSnare(ctx, dest, res, time, 0.34, 'trapClap');
-      } else if (bar === 3 && stepInBar === 15) {
-        playTrapClapSnare(ctx, dest, res, time, 0.25, 'trapClap', 0.15);
+      // HALF-TIME Trap Clap / Snare slamming HUGE on Beat 3 (Step 8!) + Bar 4 bounce fill
+      if (stepInBar === 8) {
+        playTrapClapSnare(ctx, dest, res, time, 0.42, 'trapClap');
+      } else if (bar === 3 && (stepInBar === 14 || stepInBar === 15)) {
+        playTrapClapSnare(ctx, dest, res, time, stepInBar === 14 ? 0.22 : 0.28, 'trapClap', stepInBar === 14 ? -0.18 : 0.18);
       }
 
-      // Crisp 16th Hi-Hats & 32nd-note Trap Rolls
+      // Rapid 32nd-Note Trap Hi-Hat Rolls & Crisp 16th Hats
       if (stepInBar === 7 && (bar === 0 || bar === 2)) {
-        playTrapHatRoll(ctx, dest, res, time, stepDur * 1.0, 3, 0.14, -1400);
+        playTrapHatRoll(ctx, dest, res, time, stepDur * 1.0, 4, 0.15, -1600);
       } else if (stepInBar === 14 && (bar === 1 || bar === 3)) {
-        playTrapHatRoll(ctx, dest, res, time, stepDur * 2.0, bar === 3 ? 6 : 4, 0.15, -2200);
+        playTrapHatRoll(ctx, dest, res, time, stepDur * 2.0, bar === 3 ? 6 : 4, 0.16, -2400);
       } else if (!(bar === 3 && stepInBar === 15)) {
         const isOffbeat = stepInBar % 4 === 2;
         playHiHat(ctx, dest, res, time, isOffbeat ? 0.13 : stepInBar % 2 === 0 ? 0.095 : 0.065, {
-          open: stepInBar === 14 && bar === 0,
+          open: stepInBar === 12 && bar === 0,
           freq: isOffbeat ? 9600 : 8800,
           pan: (stepInBar % 2 === 0 ? -1 : 1) * 0.18,
         });
@@ -1451,673 +2537,653 @@ function scheduleZoneStep(
     }
 
     /* ------------------------------------------------------------------------
-       2. VIETTEL — "Interceptor Phonk" (Aggressive Phonk, 138 BPM, D Phrygian)
-       Relentless distorted 808 sub drops, piercing twin-harmony cowbell hook,
-       aggressive kick/clap, supersonic laser/riser fill on bar 4.
+       2. VIETTEL — "Mach-4 Hardstyle" (Raw Hardstyle, 150 BPM, E Phrygian)
+       ZERO cowbell! 100% high-velocity 150 BPM Hardstyle adrenaline:
+       pounding 4-on-the-floor distorted crunch-kick + reverse-bass, soaring
+       detuned sawtooth war-horn/screech lead in E Phrygian (E-F-G-A-B-C),
+       crisp military offbeat claps & laser target-lock synth fills!
        ------------------------------------------------------------------------ */
     case 'viettel': {
       if (step === 0 && totalStep > 0) {
-        playFxEvent(ctx, dest, res, time, 0.75, 0.2, 'crash');
+        playFxEvent(ctx, dest, res, time, 0.72, 0.2, 'crash');
       }
 
-      // Piercing Twin-Harmony 808 Cowbell Hook (melody + fifth/third harmony L/R)
-      const leadBars: readonly Record<number, [number, number]>[] = [
-        // [leadMidi, harmonyMidi]
-        {
-          0: [74, 81], // D5 + A5
-          2: [74, 81],
-          3: [75, 82], // Eb5 + Bb5
-          6: [77, 81], // F5 + A5
-          8: [81, 74], // A5 + D5
-          10: [79, 74],
-          12: [77, 74],
-          14: [75, 70],
-        },
-        {
-          0: [75, 82], // Eb5 + Bb5
-          3: [74, 81], // D5 + A5
-          6: [70, 77], // Bb4 + F5
-          8: [74, 81],
-          11: [75, 82],
-          13: [77, 84],
-          14: [79, 86],
-        },
-        {
-          0: [82, 74], // Bb5 + D5
-          2: [81, 74],
-          4: [77, 70],
-          6: [75, 69],
-          8: [74, 69],
-          10: [77, 70],
-          12: [81, 74],
-          14: [82, 75],
-        },
-        {
-          0: [81, 74],
-          2: [81, 74],
-          4: [79, 72],
-          6: [77, 70],
-          8: [75, 69],
-          10: [74, 69],
-        },
+      // Pounding 150 BPM Four-on-the-Floor Hardstyle Distorted Crunch-Kick + Reverse-Bass!
+      // Pitch-tuned bass tail follows E Phrygian progression (E -> F -> G/C -> E-D-C-B)
+      const tailNotesByBar: readonly (readonly number[])[] = [
+        [40, 40, 40, 41], // E2, E2, E2, F2
+        [41, 41, 43, 40], // F2, F2, G2, E2
+        [36, 36, 38, 38], // C2, C2, D2, D2
+        [40, 38, 36, 35], // E2, D2, C2, B1 (pounding turnaround!)
       ];
-      const pair = leadBars[bar][stepInBar];
-      if (pair) {
-        const octShift = cycle === 1 && bar === 2 ? 12 : 0;
-        playPhonkCowbell(ctx, dest, res, pair[0] + octShift, time, stepDur * 1.45, 0.31, {
-          pan: -0.26,
-          drive: 1.85,
-          bright: 7200,
-          q: 2.8,
-        });
-        playPhonkCowbell(ctx, dest, res, pair[1], time, stepDur * 1.35, 0.21, {
-          pan: 0.26,
-          drive: 1.65,
-          bright: 6400,
-          q: 2.5,
-        });
-      }
-
-      // Brutal Distorted 808 Sub Drops
-      if (bar === 0) {
-        if (stepInBar === 0) {
-          play808Bass(ctx, dest, res, 38, time, stepDur * 5.6, { gain: 0.44, drive: 2.6, cutoff: 640 }); // D2
-        } else if (stepInBar === 6) {
-          play808Bass(ctx, dest, res, 45, time, stepDur * 1.9, { gain: 0.38, drive: 2.4, cutoff: 700, glideFromMidi: 38 });
-        } else if (stepInBar === 8) {
-          play808Bass(ctx, dest, res, 38, time, stepDur * 5.2, { gain: 0.44, drive: 2.6, cutoff: 640 });
-        } else if (stepInBar === 14) {
-          play808Bass(ctx, dest, res, 39, time, stepDur * 1.9, { gain: 0.4, drive: 2.5, cutoff: 660 }); // Eb2
-        }
-      } else if (bar === 1) {
-        if (stepInBar === 0) {
-          play808Bass(ctx, dest, res, 39, time, stepDur * 5.5, { gain: 0.44, drive: 2.6, cutoff: 640 }); // Eb2
-        } else if (stepInBar === 6) {
-          play808Bass(ctx, dest, res, 46, time, stepDur * 1.9, { gain: 0.39, drive: 2.4, cutoff: 720, glideFromMidi: 39 });
-        } else if (stepInBar === 8 || stepInBar === 11) {
-          play808Bass(ctx, dest, res, 38, time, stepDur * (stepInBar === 8 ? 2.8 : 4.5), { gain: 0.43, drive: 2.6, cutoff: 620 });
-        }
-      } else if (bar === 2) {
-        if (stepInBar === 0) {
-          play808Bass(ctx, dest, res, 34, time, stepDur * 5.6, { gain: 0.45, drive: 2.6, cutoff: 620 }); // Bb1
-        } else if (stepInBar === 6) {
-          play808Bass(ctx, dest, res, 41, time, stepDur * 1.9, { gain: 0.38, drive: 2.4, cutoff: 680, glideFromMidi: 34 });
-        } else if (stepInBar === 8) {
-          play808Bass(ctx, dest, res, 31, time, stepDur * 5.5, { gain: 0.46, drive: 2.6, cutoff: 580 }); // G1
-        } else if (stepInBar === 14) {
-          play808Bass(ctx, dest, res, 33, time, stepDur * 1.9, { gain: 0.42, drive: 2.5, cutoff: 620 }); // A1
-        }
-      } else {
-        // Bar 4: relentless sub drops + downward interceptor dive on step 8!
-        if (stepInBar === 0 || stepInBar === 3 || stepInBar === 6) {
-          play808Bass(ctx, dest, res, 33, time, stepDur * 2.5, { gain: 0.44, drive: 2.7, cutoff: 680 }); // A1
-        } else if (stepInBar === 8) {
-          play808Bass(ctx, dest, res, 45, time, stepDur * 6.5, {
-            gain: 0.44,
-            drive: 2.8,
-            cutoff: 760,
-            pitchDropEndMidi: 26, // Supersonic D1 sub dive!
-          });
-        }
-      }
-
-      // Aggressive Brazilian/Drift Phonk Kick Pattern
-      const isKick =
-        bar < 3
-          ? stepInBar === 0 || stepInBar === 3 || stepInBar === 6 || stepInBar === 8 || stepInBar === 11 || stepInBar === 14
-          : stepInBar === 0 || stepInBar === 4 || stepInBar === 8 || stepInBar === 10 || stepInBar === 12 || stepInBar === 14 || stepInBar === 15;
-      if (isKick) {
-        playPunchyKick(ctx, dest, res, time, 0.58, {
-          pitchStart: 180,
-          pitchEnd: 48,
-          decay: 0.2,
-          clickGain: 0.36,
-          drive: 1.45,
-        });
-      }
-
-      // Aggressive Clap/Snare + Bar 4 Buildup Fill
-      if (bar < 3 && (stepInBar === 4 || stepInBar === 12)) {
-        playTrapClapSnare(ctx, dest, res, time, 0.38, 'trapClap');
-      } else if (bar === 3) {
-        if (stepInBar === 4 || stepInBar === 12 || stepInBar === 13 || stepInBar === 14 || stepInBar === 15) {
-          const ramp = stepInBar >= 12 ? 0.26 + (stepInBar - 12) * 0.05 : 0.36;
-          playTrapClapSnare(ctx, dest, res, time, ramp, 'edmSnare');
-        }
-      }
-
-      // Supersonic Laser + Riser Fill on Bar 4!
-      if (bar === 3 && stepInBar === 8) {
-        playFxEvent(ctx, dest, res, time, stepDur * 7.8, 0.22, 'riser');
-      }
-      if (bar === 3 && stepInBar === 10) {
-        playFxEvent(ctx, dest, res, time, stepDur * 3.2, 0.24, 'laser');
-      }
-
-      // Slicing Metallic Hi-Hats & Rapid Rolls
-      if (bar < 3 && stepInBar === 15) {
-        playTrapHatRoll(ctx, dest, res, time, stepDur, 3, 0.15, -1800);
-      } else if (stepInBar % 2 === 0 || stepInBar === 7 || stepInBar === 11) {
-        playHiHat(ctx, dest, res, time, stepInBar % 4 === 2 ? 0.13 : 0.085, {
-          freq: 10200,
-          decay: stepInBar === 14 ? 0.08 : 0.025,
-          pan: (stepInBar % 4 === 2 ? 0.22 : -0.22),
-        });
-      }
-      break;
-    }
-
-    /* ------------------------------------------------------------------------
-       3. RENESAS — "3nm Hyperdrive" (Electro EDM, 128 BPM, E minor)
-       Pounding 4-on-the-floor kick, sidechain-pumped supersaw chords,
-       bouncy FM slap bassline, euphoric synth lead arp, crisp offbeat hats.
-       ------------------------------------------------------------------------ */
-    case 'renesas': {
-      const chords: readonly (readonly number[])[] = [
-        [52, 59, 64, 67], // Em
-        [48, 55, 60, 64], // C
-        [50, 57, 62, 66], // D
-        [47, 54, 59, 62], // Bm
-      ];
-      const bassRoots = [40, 36, 38, 35]; // E2, C2, D2, B1
-
-      if (step === 0 && totalStep > 0) {
-        playFxEvent(ctx, dest, res, time, 0.85, 0.18, 'crash');
-      }
-
-      // Sidechain-Pumped 5-Voice Festival Supersaw Chords!
-      if (stepInBar === 0) {
-        playSupersawChord(ctx, dest, chords[bar], time, stepDur * 15.6, {
-          gain: 0.27,
-          beatDur,
-          sidechainDepth: 0.82,
-          cutoffStart: 1200,
-          cutoffPeak: 4800,
-          q: 1.5,
-          voices: 5,
-          detuneSpread: 22,
-          attack: 0.014,
-          release: 0.16,
-        });
-      }
-
-      // Bouncy Future House / Electro FM Slap Bassline
-      const slapPattern: Record<number, { offset: number; accent: number; dur: number }> = {
-        0: { offset: 0, accent: 0.85, dur: 1.6 },
-        2: { offset: 0, accent: 0.65, dur: 0.9 },
-        3: { offset: 12, accent: 1.0, dur: 1.8 },
-        6: { offset: 7, accent: 0.8, dur: 1.6 },
-        8: { offset: 0, accent: 0.9, dur: 1.6 },
-        10: { offset: 0, accent: 0.65, dur: 0.9 },
-        11: { offset: 12, accent: 1.0, dur: 1.8 },
-        14: { offset: 10, accent: 0.9, dur: 1.7 },
-      };
-      const slap = slapPattern[stepInBar];
-      if (slap) {
-        playFmSlapBass(
-          ctx,
-          dest,
-          res,
-          bassRoots[bar] + slap.offset,
-          time,
-          stepDur * slap.dur,
-          0.34,
-          slap.accent
-        );
-      }
-
-      // Euphoric EDM Synth Lead Melody + Shimmering High Arp
-      const leadMelodyA: readonly Record<number, number>[] = [
-        { 0: 76, 3: 79, 6: 81, 8: 83, 12: 79, 14: 78 }, // E5 G5 A5 B5 G5 F#5
-        { 0: 76, 3: 79, 6: 83, 8: 84, 11: 83, 14: 79 }, // E5 G5 B5 C6 B5 G5
-        { 0: 78, 3: 81, 6: 83, 8: 86, 12: 83, 14: 81 }, // F#5 A5 B5 D6 B5 A5
-        { 0: 79, 3: 78, 6: 76, 8: 74, 11: 76, 14: 78 }, // G5 F#5 E5 D5 E5 F#5
-      ];
-      const leadMelodyB: readonly Record<number, number>[] = [
-        { 0: 83, 2: 83, 4: 84, 6: 83, 8: 79, 10: 76, 12: 79, 14: 83 },
-        { 0: 84, 3: 83, 6: 79, 8: 76, 10: 79, 12: 83, 14: 84 },
-        { 0: 86, 2: 86, 4: 83, 6: 81, 8: 78, 10: 81, 12: 83, 14: 86 },
-        { 0: 83, 3: 81, 6: 79, 8: 78, 10: 79, 12: 81, 14: 83 },
-      ];
-      const lNote = (cycle === 0 ? leadMelodyA : leadMelodyB)[bar][stepInBar];
-      if (lNote !== undefined) {
-        playEdmLeadPluck(
-          ctx,
-          dest,
-          lNote,
-          time,
-          stepDur * 1.9,
-          0.22,
-          'edmPluck',
-          Math.sin(step * 0.7) * 0.34
-        );
-      }
-
-      // Pounding 4-on-the-floor Club Kick
       if (stepInBar % 4 === 0) {
-        playPunchyKick(ctx, dest, res, time, 0.56, {
-          pitchStart: 175,
-          pitchEnd: 47,
-          decay: 0.23,
-          clickGain: 0.34,
-          drive: 1.3,
+        const beatIdx = stepInBar / 4;
+        const tailMidi = tailNotesByBar[bar][beatIdx];
+        const isFinalRollBeat = bar === 3 && stepInBar === 12;
+        playHardstyleKick(ctx, dest, res, tailMidi, time, beatDur, 0.54, !isFinalRollBeat);
+      } else if (bar === 3 && (stepInBar === 14 || stepInBar === 15)) {
+        // Brutal Hardstyle kick-roll slam into bar 1 drop!
+        playHardstyleKick(ctx, dest, res, 40, time, stepDur * 1.4, 0.46, false);
+      }
+
+      // Soaring Detuned Hardstyle Sawtooth War-Horn / Screech Lead (E Phrygian: E-F-G-A-B-C!)
+      const leadBarsA: readonly Record<number, { midi: number; dur: number; glideFrom?: number; screech?: boolean }>[] = [
+        {
+          0: { midi: 76, dur: 2.8, screech: false }, // E5 war-horn
+          3: { midi: 77, dur: 2.8, glideFrom: 76 }, // F5 Phrygian half-step tension!
+          6: { midi: 76, dur: 1.8 },
+          8: { midi: 79, dur: 3.2, glideFrom: 76 }, // G5
+          12: { midi: 77, dur: 1.8, screech: true }, // F5 screech accent
+          14: { midi: 76, dur: 1.8, screech: true }, // E5
+        },
+        {
+          0: { midi: 77, dur: 3.2 }, // F5
+          4: { midi: 79, dur: 3.2, glideFrom: 77 }, // G5
+          8: { midi: 81, dur: 3.4, glideFrom: 79 }, // A5
+          12: { midi: 83, dur: 3.2, glideFrom: 81 }, // B5 soar!
+        },
+        {
+          0: { midi: 84, dur: 2.8, glideFrom: 83 }, // C6 climax!
+          3: { midi: 83, dur: 2.6 }, // B5
+          6: { midi: 81, dur: 1.8 }, // A5
+          8: { midi: 79, dur: 3.4, glideFrom: 81 }, // G5
+          12: { midi: 77, dur: 1.8, screech: true }, // F5
+          14: { midi: 79, dur: 1.8, screech: true }, // G5
+        },
+        {
+          0: { midi: 83, dur: 2.6, screech: true }, // B5 screech stabs
+          3: { midi: 81, dur: 2.4, screech: true }, // A5
+          6: { midi: 79, dur: 1.8, screech: true }, // G5
+          8: { midi: 77, dur: 2.8, glideFrom: 79, screech: true }, // F5 -> E5 dive!
+          11: { midi: 76, dur: 2.8, glideFrom: 77, screech: true },
+        },
+      ];
+      const leadBarsB: readonly Record<number, { midi: number; dur: number; glideFrom?: number; screech?: boolean }>[] = [
+        {
+          0: { midi: 76, dur: 1.8, screech: true },
+          2: { midi: 76, dur: 1.6, screech: true },
+          4: { midi: 77, dur: 2.6, glideFrom: 76 },
+          8: { midi: 83, dur: 3.4, glideFrom: 76 }, // E5 -> B5 war-horn leap!
+          12: { midi: 84, dur: 1.8, glideFrom: 83 }, // C6
+          14: { midi: 83, dur: 1.8 }, // B5
+        },
+        {
+          0: { midi: 81, dur: 2.8 }, // A5
+          3: { midi: 79, dur: 2.6 }, // G5
+          6: { midi: 77, dur: 1.8 }, // F5
+          8: { midi: 76, dur: 3.4 }, // E5
+          12: { midi: 79, dur: 3.2, glideFrom: 76 }, // G5
+        },
+        {
+          0: { midi: 84, dur: 3.4, glideFrom: 79 }, // C6
+          4: { midi: 83, dur: 2.8 }, // B5
+          8: { midi: 81, dur: 2.8, glideFrom: 83 }, // A5
+          12: { midi: 79, dur: 1.8, screech: true },
+          14: { midi: 77, dur: 1.8, screech: true },
+        },
+        {
+          0: { midi: 76, dur: 1.8, screech: true },
+          2: { midi: 77, dur: 1.8, screech: true },
+          4: { midi: 79, dur: 1.8, screech: true },
+          6: { midi: 81, dur: 1.8, screech: true },
+          8: { midi: 83, dur: 2.4, screech: true },
+          10: { midi: 84, dur: 2.4, glideFrom: 83, screech: true },
+        },
+      ];
+      const leadEv = (cycle === 0 ? leadBarsA : leadBarsB)[bar][stepInBar];
+      if (leadEv) {
+        playHardstyleScreechLead(ctx, dest, res, leadEv.midi, time, stepDur * leadEv.dur, 0.24, {
+          glideFromMidi: leadEv.glideFrom,
+          screech: leadEv.screech,
         });
       }
 
-      // Crisp EDM Clap on 2 & 4 + Bar 4 Snare Buildup & Riser
+      // Crisp Military Offbeat Claps & Tactical Snare Roll on Bar 4
       if (stepInBar === 4 || stepInBar === 12) {
-        playTrapClapSnare(ctx, dest, res, time, 0.33, 'edmSnare');
-      }
-      if (bar === 3 && stepInBar === 8) {
-        playFxEvent(ctx, dest, res, time, stepDur * 7.8, 0.2, 'riser');
+        playTrapClapSnare(ctx, dest, res, time, 0.36, 'hardstyleClap');
       }
       if (bar === 3 && (stepInBar === 10 || stepInBar === 13 || stepInBar === 14 || stepInBar === 15)) {
-        playTrapClapSnare(ctx, dest, res, time, 0.22 + (stepInBar - 10) * 0.03, 'edmSnare', (stepInBar % 2 === 0 ? -0.15 : 0.15));
+        playTrapClapSnare(ctx, dest, res, time, 0.24 + (stepInBar - 10) * 0.03, 'hardstyleClap');
       }
 
-      // Sizzling Offbeat Open Hi-Hats + Crisp 16th Grooves
+      // 150 BPM Offbeat Slicing Hardstyle Open-Hat / Ride
       if (stepInBar % 4 === 2) {
-        playHiHat(ctx, dest, res, time, 0.15, { open: true, freq: 8600, decay: 0.16, pan: 0.22 });
-      } else if (stepInBar % 2 === 1) {
-        playHiHat(ctx, dest, res, time, 0.068, { freq: 9800, decay: 0.024, pan: -0.2 });
+        playHiHat(ctx, dest, res, time, 0.16, { open: true, freq: 9200, decay: 0.13, pan: stepInBar === 6 ? -0.26 : 0.26 });
+      } else if (stepInBar % 2 === 1 && bar % 2 === 1) {
+        playHiHat(ctx, dest, res, time, 0.065, { freq: 10600, decay: 0.022, pan: -0.2 });
+      }
+
+      // Tactical Laser & Target-Lock Synth Fills!
+      if (bar === 1 && stepInBar === 14) {
+        playFxEvent(ctx, dest, res, time, stepDur * 2.0, 0.15, 'targetLock');
+      }
+      if (bar === 3 && stepInBar === 8) {
+        playFxEvent(ctx, dest, res, time, stepDur * 7.6, 0.21, 'riser');
+      }
+      if (bar === 3 && stepInBar === 12) {
+        playFxEvent(ctx, dest, res, time, stepDur * 3.5, 0.22, 'laser');
       }
       break;
     }
 
     /* ------------------------------------------------------------------------
-       4. KONICA MINOLTA — "Tokyo Future Bass" (Cyber Future Bass, 126 BPM, F maj)
-       Lush wide detuned supersaw future-bass swells, snappy cyberpunk snare,
-       glittering J-electronic arpeggio hook, deep clean 808 sub.
+       3. RENESAS — "R-Car Midtempo" (Cyberpunk Electro, 102 BPM, C Minor)
+       HUGE contrast from 150 BPM Hardstyle! Heavy stomping 102 BPM Rezz /
+       Gesaffelstein Cyberpunk Midtempo: massive growling FM/bandpass wobble
+       bass stabs on off-beats, thunderous industrial stomp kick + metallic
+       clang snare, menacing robotic 16th-note modular arp, snarling acid sweeps!
+       ------------------------------------------------------------------------ */
+    case 'renesas': {
+      if (step === 0 && totalStep > 0) {
+        playFxEvent(ctx, dest, res, time, 0.9, 0.18, 'crash');
+      }
+
+      const bassRoots = [36, 32, 29, 31]; // C2, Ab1, F1, G1 (dark menacing C Minor)
+      const root = bassRoots[bar];
+      const wobbleRate = (102 / 60) * 3; // 5.1Hz triplet midtempo throat wobble
+
+      // Massive Growling FM/Bandpass Wobble Bass Stabs on Off-Beats & Heavy Stabs!
+      if (stepInBar === 0) {
+        playMidtempoWobbleBass(ctx, dest, res, root, time, stepDur * 1.65, 0.34, { growl: 0.85 });
+      } else if (stepInBar === 2 || stepInBar === 6 || stepInBar === 10 || stepInBar === 14) {
+        const stabNote =
+          bar === 3 && stepInBar === 14
+            ? 37 // Db2 menacing Phrygian pull back to C2!
+            : stepInBar === 6
+              ? root + 3 // minor 3rd growl stab
+              : stepInBar === 14
+                ? root + 7 // fifth stab
+                : root;
+        const useWobble = stepInBar === 10 || (bar === 2 && stepInBar === 6);
+        playMidtempoWobbleBass(ctx, dest, res, stabNote, time, stepDur * (useWobble ? 2.2 : 1.75), 0.42, {
+          wobbleRateHz: useWobble ? wobbleRate : 0,
+          growl: stepInBar === 10 ? 1.35 : 1.05,
+          pan: stepInBar % 4 === 2 ? (stepInBar === 2 || stepInBar === 10 ? -0.16 : 0.16) : 0,
+        });
+      }
+
+      // Snarling Acid Filter Sweeps on Bars 1 & 3
+      if ((bar === 1 || bar === 3) && (stepInBar === 3 || stepInBar === 7 || stepInBar === 11 || stepInBar === 15)) {
+        const acidNotes = bar === 1 ? [44, 48, 43, 46] : [43, 48, 49, 43];
+        const idx = Math.floor(stepInBar / 4);
+        playAcid303Bass(ctx, dest, res, acidNotes[idx], time, stepDur * 1.1, 0.25, {
+          accent: stepInBar === 11 || stepInBar === 15,
+          glideFromMidi: idx > 0 ? acidNotes[idx - 1] : undefined,
+          wave: 'sawtooth',
+        });
+      }
+
+      // Menacing Robotic 16th-Note Modular Arpeggio (C Minor industrial machine pulse)
+      const arpPatterns: readonly (readonly number[])[] = [
+        [60, 63, 67, 60, 68, 67, 63, 62], // C4 Eb4 G4 C4 Ab4 G4 Eb4 D4
+        [56, 60, 63, 67, 63, 60, 58, 60], // Ab3 C4 Eb4 G4 ...
+        [53, 60, 65, 68, 67, 65, 63, 60], // F3 C4 F4 Ab4 G4 F4 Eb4 C4
+        [55, 62, 67, 68, 67, 63, 61, 60], // G3 D4 G4 Ab4 G4 Eb4 Db4 C4
+      ];
+      const arpArr = arpPatterns[bar];
+      const arpNote = arpArr[(stepInBar + (cycle === 1 ? 4 : 0)) % arpArr.length] + (cycle === 1 && stepInBar % 4 === 3 ? 12 : 0);
+      // Slowly sweeping menacing modular filter cutoff across the 4 bars
+      const modCutoff = 680 + (step / 63) * 2100 + (stepInBar % 4 === 2 ? 600 : 0);
+      playModularArp(
+        ctx,
+        dest,
+        res,
+        arpNote,
+        time,
+        stepDur * 0.72,
+        stepInBar % 4 === 0 ? 0.13 : 0.18,
+        modCutoff,
+        ((stepInBar % 4) - 1.5) * 0.24
+      );
+
+      // Thunderous 102 BPM Industrial Stomp Kick
+      if (stepInBar % 4 === 0 || (bar === 3 && stepInBar === 14)) {
+        playPunchyKick(ctx, dest, res, time, 0.6, {
+          pitchStart: 152,
+          pitchEnd: 41,
+          decay: 0.3,
+          clickGain: 0.38,
+          clickFreq: 2100,
+          drive: 1.55,
+        });
+      }
+
+      // Metallic Industrial Clang Snare on 2 & 4
+      if (stepInBar === 4 || stepInBar === 12) {
+        playIndustrialClangSnare(ctx, dest, res, time, 0.38);
+      }
+
+      // Gritty Industrial Hats & Offbeat Stomp Metal
+      if (stepInBar % 4 === 2) {
+        playHiHat(ctx, dest, res, time, 0.14, { open: true, freq: 7200, decay: 0.18, pan: 0.24 });
+      } else if (stepInBar % 2 === 1) {
+        playHiHat(ctx, dest, res, time, 0.075, { freq: 8900, decay: 0.028, pan: -0.22 });
+      }
+      break;
+    }
+
+    /* ------------------------------------------------------------------------
+       4. KONICA MINOLTA — "Tokyo Future Bass" (Bright Future Bass, 146 BPM, Ab Major)
+       INSTANT BRIGHT MAJOR-KEY CONTRAST after dark C-minor Cyberpunk!
+       Half-time 73 BPM bounce feel, huge shimmering LFO-wobbling/fluttering
+       major-9th supersaw chord swells, sparkling high koto/music-box FM bell
+       arpeggio hook, bouncy trap snare on step 8, clean deep sub!
        ------------------------------------------------------------------------ */
     case 'konicaminolta': {
+      // Lush uplifting Ab Major / Fm9 anime Future Bass progression!
       const chords: readonly (readonly number[])[] = [
-        [58, 62, 65, 69, 72], // Bbmaj9
-        [60, 64, 67, 72, 74], // Cadd9
-        [57, 62, 65, 69, 76], // Dm9
-        [57, 60, 64, 67, 72], // Am7
+        [61, 65, 68, 72, 75], // Dbmaj9 (IVmaj9)
+        [63, 67, 70, 72, 77], // Eb6/9  (V6/9)
+        [56, 60, 63, 67, 72], // Fm9    (vi9 over F sub)
+        [56, 60, 63, 67, 70], // Abmaj9 (Imaj9)
       ];
-      const subRoots = [34, 36, 38, 33]; // Bb1, C2, D2, A1 (55-73Hz sweet spot!)
+      const subRoots = [37, 39, 41, 32]; // Db2, Eb2, F2, Ab1
+      const flutterHz = (146 / 60) * 3; // 7.3Hz crisp anime Future Bass triplet flutter!
 
       if (step === 0 && totalStep > 0) {
-        playFxEvent(ctx, dest, res, time, 0.85, 0.16, 'crash');
+        playFxEvent(ctx, dest, res, time, 0.8, 0.16, 'crash');
       }
 
-      // Lush Wide Detuned Future-Bass Supersaw Swells (iconic syncopated stabs & flutter!)
-      if (stepInBar === 0 || stepInBar === 6 || stepInBar === 10 || (bar === 3 && stepInBar === 14)) {
-        const chordDur =
-          stepInBar === 0 ? stepDur * 5.4 : stepInBar === 6 ? stepDur * 3.6 : stepDur * 4.8;
-        playSupersawChord(ctx, dest, chords[bar], time, chordDur, {
-          gain: stepInBar === 0 ? 0.28 : 0.24,
-          beatDur,
-          sidechainDepth: 0.65,
-          cutoffStart: 850,
-          cutoffPeak: 6200,
-          q: 1.6,
-          voices: 5,
-          detuneSpread: 26,
+      // Huge Shimmering LFO-Wobbling / Fluttering Major-9th Supersaw Chord Swells!
+      if (stepInBar === 0 || stepInBar === 6 || stepInBar === 10) {
+        const chordNotes =
+          bar === 3 && stepInBar === 10
+            ? [55, 63, 67, 70, 74] // Eb/G radiant turnaround lift!
+            : chords[bar];
+        const chordDur = stepInBar === 0 ? stepDur * 5.4 : stepInBar === 6 ? stepDur * 3.6 : stepDur * 5.2;
+        playFutureBassFlutterChord(ctx, dest, chordNotes, time, chordDur, {
+          gain: stepInBar === 0 ? 0.29 : 0.25,
+          flutterRateHz: stepInBar === 6 ? flutterHz * 1.33 : flutterHz,
+          flutterDepth: stepInBar === 10 ? 0.68 : 0.52,
+          cutoffPeak: stepInBar === 10 ? 7600 : 6600,
           attack: 0.022,
-          release: 0.22,
-          panSpread: 0.82,
-          wobbleRateHz: stepInBar === 10 ? 7.5 : 0, // Future-bass filter shimmer swell!
+          release: 0.2,
         });
       }
 
-      // Deep Clean 808 Sub Bass with Smooth Future Bass Glides
+      // Clean Deep Future Bass 808 Sub
       if (stepInBar === 0 || stepInBar === 6 || stepInBar === 10) {
         const subDur = stepInBar === 0 ? 5.6 : stepInBar === 6 ? 3.8 : 5.4;
-        const glideFrom = stepInBar === 10 && bar === 2 ? 36 : undefined;
-        const targetMidi = stepInBar === 10 && bar === 3 ? 45 : subRoots[bar];
-        play808Bass(ctx, dest, res, targetMidi, time, stepDur * subDur, {
+        const targetSub = bar === 3 && stepInBar === 10 ? 31 : subRoots[bar]; // G1 bass walk on turnaround
+        play808Bass(ctx, dest, res, targetSub, time, stepDur * subDur, {
           gain: 0.39,
-          drive: 1.25, // Warm, deep, clean sub
-          cutoff: 290,
-          cleanSubMix: 0.68,
-          triangleMix: 0.18,
-          glideFromMidi: glideFrom,
+          drive: 1.15,
+          cutoff: 240,
+          cleanSubMix: 0.78,
+          triangleMix: 0.12,
+          pitchPunch: 1.3,
         });
       }
 
-      // Glittering J-Electronic Cyber Arpeggio Hook
-      const arpSeqs: readonly (readonly number[])[] = [
-        [77, 81, 84, 86, 84, 81, 79, 81], // F5 A5 C6 D6 ...
-        [79, 84, 86, 88, 86, 84, 81, 79], // G5 C6 D6 E6 ...
-        [81, 84, 86, 89, 86, 84, 81, 77], // A5 C6 D6 F6 ...
-        [84, 81, 79, 77, 79, 81, 84, 88], // C6 A5 G5 F5 ...
+      // Sparkling High Koto / Music-Box FM Bell Arpeggio Hook (Ab Major Pentatonic!)
+      const kotoBarsA: readonly (readonly number[])[] = [
+        [80, 84, 87, 89, 87, 84, 82, 84], // Ab5 C6 Eb6 F6 Eb6 C6 Bb5 C6
+        [82, 87, 89, 91, 89, 87, 84, 82], // Bb5 Eb6 F6 G6 F6 Eb6 C6 Bb5
+        [84, 87, 89, 92, 89, 87, 84, 80], // C6 Eb6 F6 Ab6 F6 Eb6 C6 Ab5
+        [87, 84, 82, 80, 82, 84, 87, 92], // Eb6 C6 Bb5 Ab5 Bb5 C6 Eb6 Ab6
       ];
-      const arpSteps = cycle === 0 ? [0, 2, 3, 6, 8, 10, 11, 14] : [0, 1, 3, 6, 8, 9, 11, 14];
-      const arpIdx = arpSteps.indexOf(stepInBar);
-      if (arpIdx !== -1) {
-        const note = arpSeqs[bar][arpIdx % arpSeqs[bar].length];
-        const pan = ((arpIdx % 2 === 0 ? -1 : 1) * (0.28 + (arpIdx % 3) * 0.16));
-        playEdmLeadPluck(ctx, dest, note, time, stepDur * 1.65, 0.18, 'futureArp', pan);
+      const kotoSteps = cycle === 0 ? [0, 2, 3, 6, 8, 10, 11, 14] : [0, 1, 3, 5, 8, 10, 12, 14];
+      const kotoIdx = kotoSteps.indexOf(stepInBar);
+      if (kotoIdx !== -1) {
+        const note = kotoBarsA[bar][kotoIdx % kotoBarsA[bar].length];
+        const pan = (kotoIdx % 2 === 0 ? -1 : 1) * (0.3 + (kotoIdx % 3) * 0.16);
+        playKotoMusicBoxBell(ctx, dest, note, time, stepDur * 1.85, 0.22, pan);
       }
 
-      // Half-Time Future Bass Kick & Big Snappy Cyberpunk Snare
-      if (stepInBar === 0 || stepInBar === 6 || stepInBar === 10 || (bar === 1 && stepInBar === 14)) {
+      // Half-Time 73 BPM Bounce Kick + Bouncy Trap Snare on Step 8!
+      if (stepInBar === 0 || stepInBar === 6 || stepInBar === 10 || ((bar === 1 || bar === 3) && stepInBar === 14)) {
         playPunchyKick(ctx, dest, res, time, 0.52, {
           pitchStart: 158,
-          pitchEnd: 44,
-          decay: 0.24,
+          pitchEnd: 45,
+          decay: 0.23,
           clickGain: 0.28,
+          drive: 1.2,
         });
       }
       if (stepInBar === 8) {
-        playTrapClapSnare(ctx, dest, res, time, 0.4, 'cyberSnare');
+        playTrapClapSnare(ctx, dest, res, time, 0.41, 'futureSnare');
       } else if (bar === 3 && (stepInBar === 13 || stepInBar === 15)) {
-        playTrapClapSnare(ctx, dest, res, time, 0.24, 'cyberSnare', stepInBar === 13 ? -0.25 : 0.25);
+        playTrapClapSnare(ctx, dest, res, time, 0.24, 'futureSnare', stepInBar === 13 ? -0.25 : 0.25);
       }
 
-      // Crisp Cyber Hats + 32nd-note Future Bass Rolls
+      // Sparkling Trap Hi-Hats + Upward-Pitched Anime Rolls
       if (stepInBar === 7 || (bar === 3 && stepInBar === 14)) {
-        playTrapHatRoll(ctx, dest, res, time, stepDur * (bar === 3 && stepInBar === 14 ? 2 : 1), 4, 0.12, 1800);
+        playTrapHatRoll(ctx, dest, res, time, stepDur * (bar === 3 && stepInBar === 14 ? 2 : 1), 4, 0.125, 2000);
       } else if (stepInBar % 2 === 0) {
         playHiHat(ctx, dest, res, time, stepInBar === 4 || stepInBar === 12 ? 0.11 : 0.075, {
           open: stepInBar === 12 && bar === 2,
-          freq: 9800,
-          pan: (stepInBar % 4 === 0 ? -0.24 : 0.24),
+          freq: 10400,
+          pan: stepInBar % 4 === 0 ? -0.26 : 0.26,
         });
       }
       break;
     }
 
     /* ------------------------------------------------------------------------
-       5. KOROTU — "Canopy DnB" (Liquid Drum & Bass, 170 BPM, G Lydian / Em)
-       Fast energetic Liquid DnB breakbeat (kick 1 & 11, snare 5 & 13, shuffling
-       ghost hats), warm rolling Reese sub-bass, uplifting forest bell melodies.
+       5. KOROTU — "Canopy Liquid DnB" (Liquid Drum & Bass, 174 BPM, D Major / B Minor)
+       Blistering 174 BPM classic Liquid Drum & Bass: authentic two-step breakbeat
+       (punchy tight kick on 0 & 10, crisp acoustic snare on 4 & 12, continuous
+       shimmering 8th/16th ride/shaker shuffle!), silky deep rolling Reese sub-bass,
+       bright organic wooden marimba/kalimba pluck + airy flute-sine PNW melody!
        ------------------------------------------------------------------------ */
     case 'korotu': {
+      // D Major / B Minor warm Pacific Northwest chord palette
       const chords: readonly (readonly number[])[] = [
-        [52, 59, 62, 66, 71], // Em9
-        [48, 55, 59, 64, 66], // Cmaj7(#11)
-        [55, 59, 62, 66, 69], // Gmaj9
-        [50, 57, 62, 64, 66], // D6/9
+        [50, 54, 57, 61, 66], // Bm9 (over B1 sub)
+        [50, 54, 59, 62, 66], // Gmaj9 (over G1 sub)
+        [52, 57, 61, 66, 69], // Dmaj9 (over D2 sub)
+        [52, 57, 61, 64, 66], // A6/9 (over A1 sub)
       ];
-      const reeseRoots = [40, 36, 43, 38]; // E2, C2, G2, D2
+      const reeseRoots = [35, 31, 38, 33]; // B1, G1, D2, A1
 
       if (step === 0 && totalStep > 0) {
-        playFxEvent(ctx, dest, res, time, 0.65, 0.14, 'crash');
+        playFxEvent(ctx, dest, res, time, 0.62, 0.14, 'crash');
       }
 
-      // Lush uplifting Liquid DnB warm supersaw pad
+      // Silky Lush Warm Atmospheric Liquid DnB Pad
       if (stepInBar === 0) {
         playSupersawChord(ctx, dest, chords[bar], time, stepDur * 15.5, {
-          gain: 0.2,
+          gain: 0.18,
           beatDur,
-          sidechainDepth: 0.45,
-          cutoffStart: 780,
-          cutoffPeak: 2900,
-          q: 1.1,
+          sidechainDepth: 0.42,
+          cutoffStart: 720,
+          cutoffPeak: 2600,
+          q: 1.0,
           voices: 3,
           detuneSpread: 16,
-          attack: 0.045,
-          release: 0.28,
-          panSpread: 0.75,
+          attack: 0.055,
+          release: 0.3,
+          panSpread: 0.78,
         });
       }
 
-      // Warm Rolling Reese Sub-Bass (glides seamlessly across the 2-step breakbeat!)
+      // Silky Deep Rolling Reese Sub-Bass (legato glides across the 174 BPM breakbeat)
       if (stepInBar === 0) {
         const prevRoot = reeseRoots[(bar + 3) % 4];
-        playReeseBass(ctx, dest, res, reeseRoots[bar], time, stepDur * 9.6, 0.36, bar > 0 ? prevRoot : undefined);
+        playReeseBass(ctx, dest, res, reeseRoots[bar], time, stepDur * 9.6, 0.37, bar > 0 ? prevRoot : undefined);
       } else if (stepInBar === 10) {
-        const rollNote = bar === 3 ? 40 : reeseRoots[bar] + (bar === 1 ? 7 : 0);
-        playReeseBass(ctx, dest, res, rollNote, time, stepDur * 5.6, 0.34, reeseRoots[bar]);
+        const rollNote = bar === 3 ? 35 : reeseRoots[bar] + (bar === 1 ? 7 : 0);
+        playReeseBass(ctx, dest, res, rollNote, time, stepDur * 5.6, 0.35, reeseRoots[bar]);
       }
 
-      // Uplifting Organic Forest Bell / Pluck Melodies (G Lydian soaring hook!)
-      const bellBarsA: readonly Record<number, number>[] = [
-        { 0: 79, 3: 78, 6: 76, 10: 74, 14: 78 }, // G5 F#5 E5 D5 F#5
-        { 0: 79, 4: 83, 6: 81, 10: 79, 14: 76 }, // G5 B5 A5 G5 E5
-        { 0: 83, 3: 81, 6: 78, 10: 79, 14: 86 }, // B5 A5 F#5 G5 D6
-        { 0: 83, 4: 81, 8: 78, 12: 76, 14: 78 }, // B5 A5 F#5 E5 F#5
+      // Bright Organic Wooden Marimba / Kalimba Pluck Melody (D Major / B Minor!)
+      const marimbaA: readonly Record<number, number>[] = [
+        { 0: 78, 3: 81, 6: 83, 10: 78, 14: 76 }, // F#5 A5 B5 F#5 E5
+        { 0: 74, 3: 78, 6: 81, 10: 83, 14: 81 }, // D5 F#5 A5 B5 A5
+        { 0: 86, 3: 83, 6: 81, 10: 78, 14: 81 }, // D6 B5 A5 F#5 A5
+        { 0: 85, 3: 81, 6: 78, 10: 76, 14: 78 }, // C#6 A5 F#5 E5 F#5
       ];
-      const bellBarsB: readonly Record<number, number>[] = [
-        { 0: 86, 3: 83, 6: 81, 10: 79, 14: 78 },
-        { 0: 76, 3: 79, 6: 83, 10: 86, 14: 83 },
-        { 0: 88, 3: 86, 6: 83, 10: 81, 14: 79 },
-        { 0: 81, 4: 83, 8: 86, 11: 83, 14: 81 },
+      const marimbaB: readonly Record<number, number>[] = [
+        { 0: 83, 2: 81, 4: 78, 6: 74, 10: 78, 14: 81 },
+        { 0: 83, 3: 86, 6: 83, 10: 81, 14: 78 },
+        { 0: 88, 3: 86, 6: 83, 10: 81, 14: 86 },
+        { 0: 85, 3: 83, 6: 81, 10: 78, 14: 81 },
       ];
-      const bNote = (cycle === 0 ? bellBarsA : bellBarsB)[bar][stepInBar];
-      if (bNote !== undefined) {
-        const pan = Math.cos(step * 0.65) * 0.48;
-        playEdmLeadPluck(ctx, dest, bNote, time, stepDur * 3.4, 0.23, 'forestBell', pan);
+      const mNote = (cycle === 0 ? marimbaA : marimbaB)[bar][stepInBar];
+      if (mNote !== undefined) {
+        playWoodMarimbaPluck(ctx, dest, mNote, time, stepDur * 3.2, 0.27, Math.cos(step * 0.6) * 0.45);
       }
 
-      // Classic 170 BPM Liquid DnB 2-Step Breakbeat (Kick on 1 & 11 => 0 & 10; Snare on 5 & 13 => 4 & 12!)
-      const isDnbKick =
-        stepInBar === 0 ||
-        stepInBar === 10 ||
-        (bar === 3 && stepInBar === 14);
+      // Airy Pacific Northwest Flute-Sine Soaring Counter-Melody!
+      const fluteNotes: readonly Record<number, { midi: number; dur: number }>[] = [
+        { 0: { midi: 83, dur: 7.5 }, 8: { midi: 81, dur: 6.5 } }, // B5 -> A5
+        { 0: { midi: 78, dur: 7.5 }, 10: { midi: 81, dur: 5.5 } }, // F#5 -> A5
+        { 0: { midi: 86, dur: 8.5 }, 10: { midi: 85, dur: 5.5 } }, // D6 -> C#6
+        { 0: { midi: 81, dur: 7.5 }, 8: { midi: 76, dur: 6.5 } }, // A5 -> E5
+      ];
+      const fEv = fluteNotes[bar][stepInBar];
+      if (fEv && (cycle === 1 || bar % 2 === 0)) {
+        playAiryFluteSine(ctx, dest, res, fEv.midi, time, stepDur * fEv.dur, 0.16, bar % 2 === 0 ? -0.34 : 0.34);
+      }
+
+      // Authentic 174 BPM Two-Step Breakbeat (Tight Kick on 0 & 10!)
+      const isDnbKick = stepInBar === 0 || stepInBar === 10 || (bar === 3 && stepInBar === 14);
       if (isDnbKick) {
         playPunchyKick(ctx, dest, res, time, 0.54, {
-          pitchStart: 185,
-          pitchEnd: 52,
-          decay: 0.16,
-          clickGain: 0.34,
+          pitchStart: 192,
+          pitchEnd: 54,
+          decay: 0.15,
+          clickGain: 0.35,
           drive: 1.25,
         });
       }
 
+      // Crisp Acoustic-Style DnB Snare on 4 & 12 + Shuffling Ghost Snares!
       if (stepInBar === 4 || stepInBar === 12) {
-        playTrapClapSnare(ctx, dest, res, time, 0.36, 'dnbSnare');
+        playTrapClapSnare(ctx, dest, res, time, 0.38, 'dnbAcoustic');
       } else if (stepInBar === 7 || stepInBar === 9 || stepInBar === 15) {
-        // Shuffling DnB ghost snare ticks!
-        const ghostGain = bar === 3 && stepInBar >= 13 ? 0.24 : 0.12;
-        playTrapClapSnare(ctx, dest, res, time, ghostGain, 'dnbSnare', stepInBar === 7 ? -0.2 : 0.2);
+        const ghostGain = bar === 3 && stepInBar >= 13 ? 0.24 : 0.115;
+        playTrapClapSnare(ctx, dest, res, time, ghostGain, 'dnbAcoustic', stepInBar === 7 ? -0.2 : 0.2);
       } else if (bar === 3 && stepInBar === 13) {
-        playTrapClapSnare(ctx, dest, res, time, 0.26, 'dnbSnare', -0.15);
+        playTrapClapSnare(ctx, dest, res, time, 0.26, 'dnbAcoustic', -0.15);
       }
 
-      // Fast Shuffling 170 BPM DnB Hi-Hats & Breakbeat Rides
-      if (stepInBar % 2 === 0) {
-        const isOffbeat = stepInBar % 4 === 2;
-        playHiHat(ctx, dest, res, time, isOffbeat ? 0.125 : 0.085, {
-          open: stepInBar === 6 && bar % 2 === 1,
-          freq: isOffbeat ? 9600 : 8400,
-          decay: isOffbeat ? 0.042 : 0.024,
-          pan: isOffbeat ? 0.26 : -0.18,
-        });
-      } else if (stepInBar === 3 || stepInBar === 11 || stepInBar === 15) {
-        playHiHat(ctx, dest, res, time, 0.055, { freq: 10800, decay: 0.018, pan: 0.3 });
-      }
+      // Continuous Shimmering 8th/16th Ride & Organic Shaker Shuffle!
+      const isAccentedRide = stepInBar % 4 === 2;
+      const isEighth = stepInBar % 2 === 0;
+      playRideShaker(
+        ctx,
+        dest,
+        res,
+        time,
+        isAccentedRide ? 0.135 : isEighth ? 0.088 : 0.048,
+        isAccentedRide || stepInBar === 0 || stepInBar === 8,
+        isAccentedRide ? 0.28 : isEighth ? -0.2 : 0.15
+      );
       break;
     }
 
     /* ------------------------------------------------------------------------
-       6. UBC — "M68K Electro Phonk" (Chiptune Phonk, 134 BPM, A minor)
-       4-on-the-floor kick, 808 cowbell trading riffs with fast Motorola 68K
-       square-wave arpeggios, gritty 303 acid bassline.
+       6. UBC — "M68K 8-Bit Rave" (Chiptune Electro, 140 BPM, A Minor)
+       UNMISTAKABLE 16-bit/8-bit Chiptune Rave (ZERO cowbell!):
+       Pure PWM square-wave NES/Genesis rapid 16th-note chord arpeggios,
+       bouncy triangle/square chiptune bassline + occasional gritty dubstep
+       wobble growl, bit-crushed metallic noise snare, arcade laser/coin FX!
        ------------------------------------------------------------------------ */
     case 'ubc': {
-      const acidRoots = [33, 41, 38, 40]; // A1, F2, D2, E2
+      const roots = [33, 41, 38, 40]; // A1, F2, D2, E2 (classic A Minor chiptune progression)
 
       if (step === 0 && totalStep > 0) {
-        playFxEvent(ctx, dest, res, time, 0.72, 0.17, 'crash');
+        playFxEvent(ctx, dest, res, time, 0.65, 0.15, 'crash');
       }
 
-      // Gritty TB-303 Acid Bassline
-      const acidOffsets = [0, 0, 12, 0, 7, 0, 10, 12, 0, 0, 12, 7, 0, 10, 12, 7];
-      const acidAccents = [true, false, true, false, false, false, true, false, true, false, true, false, false, true, true, false];
-      const root = acidRoots[bar];
-      const acidMidi = root + acidOffsets[stepInBar];
-      const prevAcidMidi = stepInBar > 0 ? root + acidOffsets[stepInBar - 1] : undefined;
-      const shouldSlide = stepInBar === 2 || stepInBar === 7 || stepInBar === 14;
+      // Rapid 16th-Note PWM Square-Wave NES/Genesis M68K Tracker Chord Arpeggios!
+      const chipArps: readonly (readonly number[])[] = [
+        [69, 72, 76, 81, 84, 81, 76, 72], // Am (A4 C5 E5 A5 C6...)
+        [65, 69, 72, 77, 81, 77, 72, 69], // F  (F4 A4 C5 F5 A5...)
+        [62, 65, 69, 74, 77, 74, 69, 65], // Dm (D4 F4 A4 D5 F5...)
+        [64, 68, 71, 76, 80, 83, 88, 83], // E7 (E4 G#4 B4 E5 G#5 B5 E6...)
+      ];
+      const arpNote = chipArps[bar][(stepInBar + (cycle === 1 ? 2 : 0)) % chipArps[bar].length];
+      playPwmChiptuneArp(ctx, dest, res, arpNote, time, stepDur * 0.82, 0.15, {
+        thinDuty: stepInBar % 4 === 2,
+        pan: ((stepInBar % 4) - 1.5) * 0.26,
+      });
 
-      // Play acid line on strong rhythmic slots
-      if (stepInBar !== 5 && stepInBar !== 9 && stepInBar !== 12) {
-        playAcid303Bass(ctx, dest, res, acidMidi, time, stepDur * (shouldSlide ? 1.25 : 0.82), 0.29, {
-          accent: acidAccents[stepInBar],
-          glideFromMidi: shouldSlide ? prevAcidMidi : undefined,
-          wave: bar === 2 ? 'square' : 'sawtooth',
+      // Catchy High 8-Bit Chiptune Pulse-Wave Rave Lead Melody
+      const chipLeadA: readonly Record<number, { midi: number; dur: number }>[] = [
+        { 0: { midi: 81, dur: 1.8 }, 3: { midi: 84, dur: 1.8 }, 6: { midi: 83, dur: 1.8 }, 8: { midi: 81, dur: 2.5 }, 12: { midi: 76, dur: 1.8 }, 14: { midi: 79, dur: 1.8 } },
+        { 0: { midi: 81, dur: 2.6 }, 4: { midi: 84, dur: 2.6 }, 8: { midi: 89, dur: 3.4 }, 12: { midi: 88, dur: 1.8 }, 14: { midi: 84, dur: 1.8 } },
+        { 0: { midi: 86, dur: 2.6 }, 3: { midi: 84, dur: 1.8 }, 6: { midi: 81, dur: 1.8 }, 8: { midi: 77, dur: 3.2 }, 12: { midi: 81, dur: 1.8 }, 14: { midi: 86, dur: 1.8 } },
+        { 0: { midi: 88, dur: 2.6 }, 3: { midi: 86, dur: 1.8 }, 6: { midi: 83, dur: 1.8 }, 8: { midi: 80, dur: 2.8 }, 12: { midi: 83, dur: 1.8 }, 14: { midi: 88, dur: 1.8 } },
+      ];
+      const cLead = chipLeadA[bar][stepInBar];
+      if (cLead) {
+        playPwmChiptuneArp(ctx, dest, res, cLead.midi, time, stepDur * cLead.dur, 0.2, {
+          thinDuty: false,
+          vibrato: cLead.dur >= 2.5,
+          pan: -0.18,
         });
       }
 
-      // Call-and-Response: 808 Cowbell Riffs <-> Fast Motorola 68K Square-Wave Arpeggios!
-      const cowbellLeadBars: readonly Record<number, number>[] = [
-        { 0: 81, 2: 81, 3: 84, 6: 83, 7: 81 }, // A5 A5 C6 B5 A5 (beats 1-2)
-        { 8: 77, 10: 81, 11: 84, 14: 83 }, // F5 A5 C6 B5 (beats 3-4)
-        { 0: 74, 2: 77, 3: 81, 6: 79, 7: 77 }, // D5 F5 A5 G5 F5 (beats 1-2)
-        { 0: 76, 3: 79, 6: 83, 8: 88, 10: 86, 12: 83, 14: 81 }, // E5 G5 B5 E6 D6 B5 A5 (full bar climax!)
-      ];
-      const cowMidi = cowbellLeadBars[bar][stepInBar];
-      if (cowMidi !== undefined) {
-        playPhonkCowbell(ctx, dest, res, cowMidi, time, stepDur * 1.45, 0.31, {
-          pan: -0.22,
-          drive: 1.65,
-          q: 2.6,
-        });
+      // Bouncy Triangle/Square Chiptune Bassline + Occasional Gritty Dubstep Wobble Growl!
+      const isWobbleSlot = (bar === 1 && stepInBar === 8) || (bar === 3 && (stepInBar === 8 || stepInBar === 12));
+      if (isWobbleSlot) {
+        const wobRate = (140 / 60) * (bar === 3 && stepInBar === 12 ? 4 : 3); // Fast 8-bit dubstep wobble!
+        playDubstepWobbleGrowl(ctx, dest, res, roots[bar], time, stepDur * 3.8, 0.36, wobRate);
+      } else if (!((bar === 1 && stepInBar > 8 && stepInBar < 12) || (bar === 3 && stepInBar > 8))) {
+        // Bouncy NES octave bassline
+        const bassPattern: Record<number, number> = {
+          0: 0,
+          2: 12,
+          3: 0,
+          6: 12,
+          8: 0,
+          10: 12,
+          11: 7,
+          14: 12,
+        };
+        const bOff = bassPattern[stepInBar];
+        if (bOff !== undefined) {
+          playChiptuneBass(ctx, dest, res, roots[bar] + bOff, time, stepDur * 1.15, 0.36);
+        }
       }
 
-      // Blazing 16-bit M68K Square-Wave Arpeggio answering the Cowbell (and locking in on bar 4!)
-      const m68kArps: readonly (readonly number[])[] = [
-        [69, 72, 76, 81, 84, 81, 76, 72], // Am
-        [65, 69, 72, 77, 81, 77, 72, 69], // F
-        [62, 65, 69, 74, 77, 74, 69, 65], // Dm
-        [64, 68, 71, 76, 80, 83, 88, 83], // E7
-      ];
-      const playArpNow =
-        (bar === 0 && stepInBar >= 8) ||
-        (bar === 1 && stepInBar < 8) ||
-        (bar === 2 && stepInBar >= 8) ||
-        (bar === 3 && stepInBar >= 8);
-      if (playArpNow) {
-        const arpArr = m68kArps[bar];
-        const idx = (stepInBar + (cycle === 1 ? 2 : 0)) % arpArr.length;
-        const pan = 0.25 + ((stepInBar % 4) - 1.5) * 0.14;
-        playEdmLeadPluck(ctx, dest, arpArr[idx], time, stepDur * 0.85, 0.19, 'chiptuneLead', pan);
-      }
-
-      // High-Voltage 4-on-the-floor Electro-Phonk Kick
-      if (stepInBar % 4 === 0 || ((bar === 1 || bar === 3) && stepInBar === 14)) {
+      // Punchy 140 BPM 8-Bit Rave Four-on-the-Floor Kick
+      if (stepInBar % 4 === 0 || (bar === 2 && stepInBar === 14)) {
         playPunchyKick(ctx, dest, res, time, 0.56, {
-          pitchStart: 172,
-          pitchEnd: 46,
-          decay: 0.21,
-          clickGain: 0.35,
+          pitchStart: 185,
+          pitchEnd: 48,
+          decay: 0.19,
+          clickGain: 0.36,
+          clickFreq: 3200,
           drive: 1.35,
         });
       }
 
-      // Snappy Clap/Snare on 2 & 4 + Bar 4 Laser Zap
+      // Bit-Crushed Metallic Noise Snare on 2 & 4
       if (stepInBar === 4 || stepInBar === 12) {
-        playTrapClapSnare(ctx, dest, res, time, 0.35, 'trapClap');
-      }
-      if (bar === 3 && stepInBar === 12) {
-        playFxEvent(ctx, dest, res, time, stepDur * 3.6, 0.19, 'laser');
+        playBitcrushedSnare(ctx, dest, res, time, 0.38);
       }
 
-      // 16th-note Hi-Hats & 32nd-note Trap Rolls
-      if ((bar === 1 || bar === 3) && stepInBar === 15) {
-        playTrapHatRoll(ctx, dest, res, time, stepDur, 4, 0.13, -1500);
-      } else {
+      // Crisp Short 8-Bit Hi-Hats
+      if (stepInBar % 2 === 0) {
         playHiHat(ctx, dest, res, time, stepInBar % 4 === 2 ? 0.125 : 0.068, {
           open: stepInBar === 6 && bar === 2,
-          freq: 9400,
-          pan: stepInBar % 2 === 0 ? -0.18 : 0.18,
+          freq: 10400,
+          decay: stepInBar % 4 === 2 ? 0.045 : 0.02,
+          pan: stepInBar % 4 === 2 ? 0.24 : -0.24,
         });
+      }
+
+      // Unmistakable Arcade Coin Pickup & Retro Laser FX Fills!
+      if (bar === 1 && stepInBar === 14) {
+        playArcadeFx(ctx, dest, res, time, 0.17, 'coin');
+      }
+      if (bar === 3 && stepInBar === 12) {
+        playArcadeFx(ctx, dest, res, time, 0.2, 'arcadeLaser');
       }
       break;
     }
 
     /* ------------------------------------------------------------------------
-       7. CONTACT — "Afterglow House" (Progressive EDM, 124 BPM, C major / Am)
-       Warm pumping kick, shimmering sidechained chord stabs, catchy pluck
-       melody, silky house grooves & sunset progressive arc.
+       7. CONTACT — "Afterglow Trance" (Progressive Trance, 126 BPM, G Major / E Minor)
+       Warm, emotional Progressive Trance / Melodic House (deadmau5 / Eric Prydz):
+       rolling 16th-note plucky trance bass, warm resonant filter-opening chord
+       plucks (slowly opening cutoff over 4 bars!), soaring clean supersaw
+       atmosphere, smooth four-on-the-floor groove!
        ------------------------------------------------------------------------ */
     case 'contact': {
+      // Emotional G Major / E Minor Progressive Trance progression
       const chords: readonly (readonly number[])[] = [
-        [53, 57, 60, 64, 67], // Fmaj9
-        [55, 59, 62, 64, 69], // G6/9
-        [57, 60, 64, 67, 71], // Am9
-        [52, 55, 60, 64, 67], // Cmaj7/E
+        [52, 59, 62, 66, 67], // Em9
+        [48, 55, 59, 62, 64], // Cmaj9
+        [55, 59, 62, 66, 69], // Gmaj9
+        [50, 57, 62, 64, 66], // Dadd9
       ];
-      const subRoots = [29, 31, 33, 36]; // F1(43.6Hz), G1(49Hz), A1(55Hz), C2(65.4Hz)
+      const bassRoots = [40, 36, 31, 38]; // E2, C2, G1, D2
+      // Smoothly opening 4-bar filter arc (0.08 on bar 1 -> 1.0 on bar 4 climax!)
+      const phraseOpenness = clamp(0.08 + (step / 63) * 0.84 + (cycle === 1 ? 0.12 : 0), 0.08, 1.0);
 
       if (step === 0 && totalStep > 0) {
-        playFxEvent(ctx, dest, res, time, 0.9, 0.15, 'crash');
+        playFxEvent(ctx, dest, res, time, 0.92, 0.15, 'crash');
       }
 
-      // Shimmering Sidechained Progressive House Supersaw Chords
+      // Soaring Clean Sidechain-Pumped Supersaw Atmosphere Swelling Underneath
       if (stepInBar === 0) {
         playSupersawChord(ctx, dest, chords[bar], time, stepDur * 15.6, {
-          gain: 0.25,
+          gain: 0.17 + phraseOpenness * 0.06,
           beatDur,
-          sidechainDepth: 0.74,
-          cutoffStart: 1050,
-          cutoffPeak: 4400,
-          q: 1.2,
+          sidechainDepth: 0.76,
+          cutoffStart: 850 + phraseOpenness * 1400,
+          cutoffPeak: 2400 + phraseOpenness * 2600,
+          q: 1.1,
           voices: 4,
           detuneSpread: 18,
-          attack: 0.018,
-          release: 0.2,
-          panSpread: 0.72,
+          attack: 0.04,
+          release: 0.25,
+          panSpread: 0.8,
         });
       }
 
-      // Warm Silky Progressive House Sub-Bass (offbeat & syncopated pump!)
-      if (stepInBar === 0 || stepInBar === 6 || stepInBar === 10 || stepInBar === 14) {
-        const dur = stepInBar === 0 ? 5.2 : stepInBar === 14 ? 1.8 : 3.4;
-        const octave = stepInBar === 14 ? 12 : 0;
-        play808Bass(ctx, dest, res, subRoots[bar] + octave, time, stepDur * dur, {
-          gain: 0.36,
-          drive: 1.25,
-          cutoff: 320,
-          cleanSubMix: 0.65,
-          triangleMix: 0.22,
-          pitchPunch: 1.35,
-        });
+      // Rolling 16th-Note Plucky Progressive Trance Bass (sidechain-shaped 16th roll!)
+      const isKickStep = stepInBar % 4 === 0;
+      const rollSlot = stepInBar % 4; // 0 (ducked), 1 (soft), 2 (strong offbeat), 3 (accent pickup)
+      const bassGain = isKickStep ? 0.13 : rollSlot === 2 ? 0.34 : rollSlot === 3 ? 0.29 : 0.22;
+      const bassAccent = isKickStep ? 0.25 : rollSlot === 2 ? 1.05 : rollSlot === 3 ? 0.85 : 0.55;
+      const bassOct = stepInBar === 14 ? 12 : 0;
+      playTranceRollingBass(
+        ctx,
+        dest,
+        res,
+        bassRoots[bar] + bassOct,
+        time,
+        stepDur * 0.82,
+        bassGain,
+        bassAccent * (0.75 + phraseOpenness * 0.45)
+      );
+
+      // Warm Resonant Filter-Opening Progressive Chord Plucks (deadmau5 / Prydz pulse!)
+      if (stepInBar === 0 || stepInBar === 3 || stepInBar === 6 || stepInBar === 8 || stepInBar === 11 || stepInBar === 14) {
+        const pluckGain = stepInBar === 0 || stepInBar === 8 ? 0.25 : 0.21;
+        playProgressiveChordPluck(ctx, dest, chords[bar], time, stepDur * 1.9, pluckGain, phraseOpenness);
       }
 
-      // Catchy Syncopated Progressive House Pluck Melody (dotted-8th glow!)
-      const pluckBarsA: readonly Record<number, number>[] = [
-        { 0: 76, 3: 79, 6: 84, 10: 83, 14: 79 }, // E5 G5 C6 B5 G5
-        { 0: 74, 3: 79, 6: 83, 10: 81, 14: 79 }, // D5 G5 B5 A5 G5
-        { 0: 72, 3: 76, 6: 79, 10: 84, 14: 83 }, // C5 E5 G5 C6 B5
-        { 0: 76, 3: 79, 6: 83, 9: 84, 12: 86, 14: 84 }, // E5 G5 B5 C6 D6 C6
+      // Emotional High Soaring Progressive Trance Melody on Cycle B (or bar 3-4 peak!)
+      const tranceMelody: readonly Record<number, number>[] = [
+        { 0: 79, 6: 78, 10: 74, 14: 76 }, // G5 F#5 D5 E5
+        { 0: 79, 6: 83, 10: 81, 14: 79 }, // G5 B5 A5 G5
+        { 0: 83, 6: 81, 10: 78, 14: 79 }, // B5 A5 F#5 G5
+        { 0: 86, 6: 83, 10: 81, 14: 78 }, // D6 B5 A5 F#5
       ];
-      const pluckBarsB: readonly Record<number, number>[] = [
-        { 0: 81, 3: 79, 6: 76, 10: 79, 14: 84 },
-        { 0: 83, 3: 81, 6: 79, 10: 74, 14: 79 },
-        { 0: 84, 3: 83, 6: 79, 10: 76, 14: 79 },
-        { 0: 88, 3: 86, 6: 84, 10: 83, 12: 79, 14: 83 },
-      ];
-      const pNote = (cycle === 0 ? pluckBarsA : pluckBarsB)[bar][stepInBar];
-      if (pNote !== undefined) {
-        playEdmLeadPluck(
+      const tNote = tranceMelody[bar][stepInBar];
+      if (tNote !== undefined && (cycle === 1 || bar >= 2)) {
+        playAccentSynth(
           ctx,
           dest,
-          pNote,
+          tNote,
           time,
-          stepDur * 2.2,
-          0.22,
-          'edmPluck',
-          Math.sin(step * 0.55) * 0.36
+          stepDur * 3.4,
+          0.16,
+          'tranceLead',
+          Math.sin(step * 0.45) * 0.35
         );
       }
 
-      // Warm Pumping 4-on-the-Floor House Kick
-      if (stepInBar % 4 === 0) {
+      // Smooth Warm 126 BPM Four-on-the-Floor Progressive Kick
+      if (isKickStep) {
         playPunchyKick(ctx, dest, res, time, 0.52, {
-          pitchStart: 155,
-          pitchEnd: 46,
-          decay: 0.23,
-          clickGain: 0.26,
-          drive: 1.2,
+          pitchStart: 148,
+          pitchEnd: 45,
+          decay: 0.24,
+          clickGain: 0.24,
+          drive: 1.18,
         });
       }
 
-      // Crisp House Clap on 2 & 4 + Bar 4 Uplifting Groove Fill
+      // Silky Trance Clap on 2 & 4 + Gentle Bar 4 Uplifting Build
       if (stepInBar === 4 || stepInBar === 12) {
-        playTrapClapSnare(ctx, dest, res, time, 0.3, 'edmSnare');
-      } else if (bar === 3 && (stepInBar === 14 || stepInBar === 15)) {
-        playTrapClapSnare(ctx, dest, res, time, 0.2, 'trapClap', stepInBar === 14 ? -0.2 : 0.2);
+        playTrapClapSnare(ctx, dest, res, time, 0.29, 'tranceClap');
+      }
+      if (bar === 3 && stepInBar === 12) {
+        playFxEvent(ctx, dest, res, time, stepDur * 3.8, 0.14, 'riser');
       }
 
-      // Silky House Offbeat Open Hats + 16th Shaker Accents
+      // Smooth Offbeat Open Hats + Silky 16th Trance Shakers
       if (stepInBar % 4 === 2) {
-        playHiHat(ctx, dest, res, time, 0.135, { open: true, freq: 8800, decay: 0.15, pan: 0.24 });
+        playHiHat(ctx, dest, res, time, 0.135, { open: true, freq: 9000, decay: 0.16, pan: 0.24 });
       } else if (stepInBar % 2 === 1) {
-        playHiHat(ctx, dest, res, time, 0.058, { freq: 10200, decay: 0.022, pan: -0.22 });
+        playHiHat(ctx, dest, res, time, 0.056, { freq: 10400, decay: 0.022, pan: -0.22 });
       }
       break;
     }
@@ -2149,6 +3215,7 @@ class ZoneMusicEngine {
 
   private channels = new Map<ZoneId, ActiveZoneChannel>();
   private schedulerId: number | null = null;
+  private lastTransitionFxTime = -1;
 
   private isPlaying = false;
   private isMuted = false;
@@ -2210,15 +3277,19 @@ class ZoneMusicEngine {
     const ctx = new AudioCtxCtor();
     this.ctx = ctx;
     this.resources = {
-      whiteNoise: createWhiteNoiseBuffer(ctx, 2.4),
-      pinkNoise: createPinkNoiseBuffer(ctx, 2.4),
+      whiteNoise: createWhiteNoiseBuffer(ctx, 2.6),
+      pinkNoise: createPinkNoiseBuffer(ctx, 2.6),
       softGlueCurve: createSoftSaturationCurve(1.42),
       cowbellDriveCurve: createHardClipDriveCurve(2.9),
       subTubeCurve: createAsymmetricTubeCurve(2.4),
-      acidClipCurve: createHardClipDriveCurve(2.4),
+      acidClipCurve: createHardClipDriveCurve(2.5),
+      hardstyleClipCurve: createHardstyleClipCurve(6.2),
+      bitcrushCurve: createBitcrushCurve(10),
+      pulse25Wave: createPulsePeriodicWave(ctx, 0.25, 32),
+      pulse12Wave: createPulsePeriodicWave(ctx, 0.125, 32),
     };
 
-    // 1. Pre-master summing bus (receives all crossfading zone channels)
+    // 1. Pre-master summing bus (receives all crossfading zone channels + DJ transition FX)
     const preMasterBus = ctx.createGain();
     preMasterBus.gain.value = 1.0;
     this.preMasterBus = preMasterBus;
@@ -2242,7 +3313,7 @@ class ZoneMusicEngine {
 
     // Parallel Rhythmic Tempo-Synced Stereo Ping-Pong Delay Send
     const delaySend = ctx.createGain();
-    delaySend.gain.value = 0.24;
+    delaySend.gain.value = 0.22;
 
     const delayL = ctx.createDelay(1.2);
     const delayR = ctx.createDelay(1.2);
@@ -2261,12 +3332,12 @@ class ZoneMusicEngine {
 
     const fbL = ctx.createGain();
     const fbR = ctx.createGain();
-    fbL.gain.value = 0.28;
-    fbR.gain.value = 0.26;
+    fbL.gain.value = 0.26;
+    fbR.gain.value = 0.24;
 
     const delayMerger = ctx.createChannelMerger(2);
     const delayReturn = ctx.createGain();
-    delayReturn.gain.value = 0.36;
+    delayReturn.gain.value = 0.34;
 
     fxHighpass.connect(delaySend);
     delaySend.connect(delayL);
@@ -2285,7 +3356,7 @@ class ZoneMusicEngine {
 
     // Parallel Warm Stereo Plate Reverb Send
     const reverbSend = ctx.createGain();
-    reverbSend.gain.value = 0.26;
+    reverbSend.gain.value = 0.24;
     const convolver = ctx.createConvolver();
     convolver.buffer = createWarmPlateReverbImpulse(ctx, 1.45);
 
@@ -2294,7 +3365,7 @@ class ZoneMusicEngine {
     reverbLpf.frequency.value = 4200;
 
     const reverbReturn = ctx.createGain();
-    reverbReturn.gain.value = 0.34;
+    reverbReturn.gain.value = 0.32;
 
     fxHighpass.connect(reverbSend);
     reverbSend.connect(convolver);
@@ -2341,12 +3412,12 @@ class ZoneMusicEngine {
     gainParam.linearRampToValueAtTime(Math.max(0.0001, target), now + durationSec);
   }
 
-  private activateZoneChannel(zone: ZoneId, fadeInSec: number): void {
+  private activateZoneChannel(zone: ZoneId, fadeInSec: number, resetToDownbeat = true): void {
     if (!this.ctx || !this.preMasterBus || !this.resources) return;
     const now = this.ctx.currentTime;
     this.syncDelayToZoneTempo(zone);
 
-    // Smoothly fade out every other active channel
+    // Snappily fade out every other active channel
     this.channels.forEach((channel, key) => {
       if (key === zone) return;
       this.fadeOutAndRemoveChannel(channel, CROSSFADE_SECONDS);
@@ -2358,11 +3429,16 @@ class ZoneMusicEngine {
         window.clearTimeout(existing.fadeCleanupTimer);
         existing.fadeCleanupTimer = null;
       }
-      if (existing.isFadingOut) {
+      if (existing.isFadingOut || resetToDownbeat) {
         existing.isFadingOut = false;
         existing.busGain.gain.cancelScheduledValues(now);
         existing.busGain.gain.setValueAtTime(Math.max(0.0001, existing.busGain.gain.value), now);
         existing.busGain.gain.linearRampToValueAtTime(1.0, now + fadeInSec);
+        if (resetToDownbeat) {
+          // Reset right to Step 0 so the zone immediately drops on Bar 1's signature hook!
+          existing.stepCount = 0;
+          existing.nextStepTime = now + 0.03;
+        }
       }
       return;
     }
@@ -2375,7 +3451,7 @@ class ZoneMusicEngine {
     this.channels.set(zone, {
       zone,
       busGain,
-      nextStepTime: now + 0.035,
+      nextStepTime: now + 0.03,
       stepCount: 0,
       isFadingOut: false,
       fadeCleanupTimer: null,
@@ -2452,30 +3528,7 @@ class ZoneMusicEngine {
     });
   }
 
-  public async unlockAndPlay(zone: ZoneId): Promise<boolean> {
-    const ctx = this.ensureAudioGraph();
-    if (!ctx) {
-      this.currentZone = zone;
-      this.emit();
-      return false;
-    }
-
-    try {
-      if (ctx.state === 'suspended') {
-        await ctx.resume();
-      }
-    } catch {
-      this.currentZone = zone;
-      this.emit();
-      return false;
-    }
-
-    if (ctx.state !== 'running') {
-      this.currentZone = zone;
-      this.emit();
-      return false;
-    }
-
+  private startZonePlaybackSync(zone: ZoneId): boolean {
     // Idempotent fast-path when already actively playing this zone unmuted
     const existingChannel = this.channels.get(zone);
     if (
@@ -2490,6 +3543,7 @@ class ZoneMusicEngine {
     }
 
     const wasPlaying = this.isPlaying;
+    const isSwitchingActiveZones = wasPlaying && this.currentZone !== zone && this.channels.size > 0;
     this.currentZone = zone;
     this.isPlaying = true;
     this.isMuted = false;
@@ -2498,12 +3552,74 @@ class ZoneMusicEngine {
       this.volume = DEFAULT_VOLUME;
     }
 
-    this.activateZoneChannel(zone, wasPlaying ? CROSSFADE_SECONDS : 0.45);
-    this.rampMasterGain(this.volume, wasPlaying ? 0.22 : 0.28);
+    if (isSwitchingActiveZones && this.ctx && this.preMasterBus && this.resources) {
+      const now = this.ctx.currentTime;
+      if (now - this.lastTransitionFxTime >= 0.18) {
+        this.lastTransitionFxTime = now;
+        playDjTransitionFx(this.ctx, this.preMasterBus, this.resources, now);
+      }
+    }
+
+    this.activateZoneChannel(zone, wasPlaying ? CROSSFADE_SECONDS : 0.35, true);
+    this.rampMasterGain(this.volume, wasPlaying ? 0.18 : 0.24);
     this.startScheduler();
     this.tickScheduler();
     this.emit();
     return true;
+  }
+
+  public async unlockAndPlay(zone: ZoneId): Promise<boolean> {
+    // CRITICAL Safari/Chrome Gesture Fix: create graph and invoke resume() synchronously BEFORE any await
+    const ctx = this.ensureAudioGraph();
+    if (!ctx) {
+      this.currentZone = zone;
+      this.emit();
+      return false;
+    }
+
+    let resumePromise: Promise<void> | null = null;
+    if (ctx.state !== 'running') {
+      try {
+        // Silent 1-sample buffer kick ensures iOS Safari unlocks audio inside the user gesture
+        const silentBuf = ctx.createBuffer(1, 1, Math.min(22050, ctx.sampleRate));
+        const silentSrc = ctx.createBufferSource();
+        silentSrc.buffer = silentBuf;
+        silentSrc.connect(ctx.destination);
+        silentSrc.start(0, 0, 0.001);
+      } catch {
+        // Ignore if AudioContext cannot start silent buffer before resume
+      }
+      try {
+        resumePromise = ctx.resume();
+      } catch {
+        this.currentZone = zone;
+        this.emit();
+        return false;
+      }
+    }
+
+    // Support immediate synchronous playback start if already running
+    if (ctx.state === 'running') {
+      return this.startZonePlaybackSync(zone);
+    }
+
+    if (resumePromise) {
+      try {
+        await resumePromise;
+      } catch {
+        this.currentZone = zone;
+        this.emit();
+        return false;
+      }
+    }
+
+    if ((ctx.state as AudioContextState) !== 'running') {
+      this.currentZone = zone;
+      this.emit();
+      return false;
+    }
+
+    return this.startZonePlaybackSync(zone);
   }
 
   public setZone(zone: ZoneId): void {
@@ -2511,7 +3627,16 @@ class ZoneMusicEngine {
     this.currentZone = zone;
 
     if (this.isPlaying && this.ctx && this.ctx.state === 'running') {
-      this.activateZoneChannel(zone, CROSSFADE_SECONDS);
+      // Trigger crisp DJ transition sweep + 60Hz sub-impact drop when switching active zones unmuted
+      if (!this.isMuted && this.preMasterBus && this.resources && this.channels.size > 0) {
+        const now = this.ctx.currentTime;
+        if (now - this.lastTransitionFxTime >= 0.18) {
+          this.lastTransitionFxTime = now;
+          playDjTransitionFx(this.ctx, this.preMasterBus, this.resources, now);
+        }
+      }
+      this.activateZoneChannel(zone, CROSSFADE_SECONDS, true);
+      this.tickScheduler();
     }
     this.emit();
   }
@@ -2533,6 +3658,7 @@ class ZoneMusicEngine {
           this.volume = DEFAULT_VOLUME;
         }
         this.rampMasterGain(this.volume, 0.2);
+        this.tickScheduler();
       }
     }
     this.emit();
@@ -2613,6 +3739,7 @@ class ZoneMusicEngine {
     this.delayL = null;
     this.delayR = null;
     this.resources = null;
+    this.lastTransitionFxTime = -1;
     this.isPlaying = false;
     this.isMuted = false;
     this.emit();

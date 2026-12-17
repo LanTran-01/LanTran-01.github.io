@@ -35,7 +35,7 @@ export function BizhubControllerBoard3D() {
 
   const pcbTex = useMemo(
     () =>
-      getDetailedPcbTexture('bizhub-ctrl-v2', {
+      getDetailedPcbTexture('bizhub-ctrl-v3', {
         baseColor: '#0A192B',
         traceColor: '#007EC5',
         highlightColor: '#F37021',
@@ -43,7 +43,7 @@ export function BizhubControllerBoard3D() {
         silkText: [
           'FPT SOFTWARE × KONICA MINOLTA · BIZHUB CTRL',
           '4× CORTEX-A72 (LINUX) + 2× CORTEX-R4 (RTOS)',
-          'AP AON ISLAND · SECURECHIP RoT · GOLDEN ZONE QSPI',
+          '6-MODEL RAM UPGRADE · SD/SSD HIBERNATION · AP AON',
         ],
       }),
     []
