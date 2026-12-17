@@ -71,7 +71,7 @@ function getDeterministicZoneIndex(container: HTMLElement): number {
 export default function App() {
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const [booting, setBooting] = useState(true);
-  const [pendingAudioUnlock, setPendingAudioUnlock] = useState(true);
+  const [pendingAudioUnlock, setPendingAudioUnlock] = useState(false);
   const [activeZone, setActiveZone] = useState<ZoneId>('hero');
   const [inspectingZoneId, setInspectingZoneId] = useState<ExperienceZone['id'] | null>(null);
   const [inspectMode, setInspectMode] = useState<InspectMode>('machine');
@@ -87,17 +87,6 @@ export default function App() {
 
   const inspectingZoneIdRef = useRef<ExperienceZone['id'] | null>(inspectingZoneId);
   inspectingZoneIdRef.current = inspectingZoneId;
-
-  // Attempt immediate autoplay-by-default on initial mount (starts right away whenever
-  // the browser permits autoplay, and falls back seamlessly to first-gesture unlock otherwise).
-  useEffect(() => {
-    const initialZone = inspectingZoneIdRef.current ?? activeZoneRef.current;
-    void zoneMusicEngine.unlockAndPlay(initialZone).then((started) => {
-      if (started) {
-        setPendingAudioUnlock(false);
-      }
-    });
-  }, []);
 
   const handleBootComplete = useCallback((withAudio: boolean) => {
     setBooting(false);
@@ -120,12 +109,12 @@ export default function App() {
     });
   }, []);
 
-  // Keep music armed by default: if browser autoplay policy held AudioContext suspended,
-  // unlock and start playing instantaneously on the user's very first tap, click, or keypress.
+  // Fallback audio unlock only after the user has entered the portfolio
   useEffect(() => {
     if (!pendingAudioUnlock) return;
 
     const unlockOnGesture = (e: Event) => {
+      if (bootingRef.current) return;
       if (userMutedRef.current) {
         setPendingAudioUnlock(false);
         return;

@@ -1,11 +1,7 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
 import { ArrowRight, Volume2, VolumeX } from 'lucide-react';
-import { zoneMusicEngine } from '../../audio/zoneMusicEngine';
 import '../../styles/bootloader.css';
-
-const subscribeBootAudio = (cb: () => void) => zoneMusicEngine.subscribe(cb);
-const getBootAudioSnapshot = () => zoneMusicEngine.getState();
 
 export interface BootLoaderScreenProps {
   onComplete: (withAudio: boolean) => void;
@@ -41,7 +37,6 @@ interface SubsystemNodeSpec {
 }
 
 const BOOT_DURATION_MS = 1650;
-const AUTO_ENTER_DURATION_MS = 1100;
 const TICK_COUNT = 24;
 const NODE_PLATE_WIDTH = 146;
 
@@ -249,19 +244,8 @@ const DIE_PIN_OFFSETS = [-35, -25, -15, -5, 5, 15, 25, 35] as const;
 const PROGRESS_TICKS = Array.from({ length: TICK_COUNT }, (_, idx) => idx);
 
 export const BootLoaderScreen: React.FC<BootLoaderScreenProps> = ({ onComplete }) => {
-  const audioState = useSyncExternalStore(
-    subscribeBootAudio,
-    getBootAudioSnapshot,
-    getBootAudioSnapshot
-  );
   const [progress, setProgress] = useState(0);
-  const [autoEnterFrac, setAutoEnterFrac] = useState(0);
-  const [pauseAutoEnter, setPauseAutoEnter] = useState(false);
-
   const completedRef = useRef(false);
-  const autoElapsedRef = useRef(0);
-  const pauseAutoRef = useRef(false);
-  pauseAutoRef.current = pauseAutoEnter;
 
   const triggerComplete = useCallback(
     (withAudio: boolean) => {
@@ -272,7 +256,7 @@ export const BootLoaderScreen: React.FC<BootLoaderScreenProps> = ({ onComplete }
     [onComplete]
   );
 
-  // Smooth rAF boot progression (0 -> 100 over ~1.65s)
+  // Smooth rAF boot progression (0 -> 100 over ~1.65s), then stays locked until Enter button is clicked
   useEffect(() => {
     const prefersReduced =
       typeof window !== 'undefined' &&
@@ -302,66 +286,6 @@ export const BootLoaderScreen: React.FC<BootLoaderScreenProps> = ({ onComplete }
   }, []);
 
   const isReady = progress >= 100;
-  const audioAlreadyActive = audioState.isPlaying && !audioState.isMuted;
-
-  // Auto-enter ONLY if browser already permitted AudioContext playback (e.g. autoplay allowed
-  // or user clicked during POST). Otherwise wait for 1 click/keypress so entering the site
-  // ALWAYS unlocks Web Audio synchronously and starts the soundtrack ON by default!
-  useEffect(() => {
-    if (!isReady || !audioAlreadyActive || completedRef.current) return;
-
-    let rafId = 0;
-    let lastTime = performance.now();
-
-    const tick = (now: number) => {
-      if (completedRef.current) return;
-      const dt = Math.min(100, now - lastTime);
-      lastTime = now;
-
-      if (!pauseAutoRef.current) {
-        autoElapsedRef.current += dt;
-        const frac = Math.min(1, autoElapsedRef.current / AUTO_ENTER_DURATION_MS);
-        setAutoEnterFrac(frac);
-
-        if (frac >= 1) {
-          triggerComplete(true);
-          return;
-        }
-      }
-
-      rafId = window.requestAnimationFrame(tick);
-    };
-
-    rafId = window.requestAnimationFrame(tick);
-    return () => {
-      window.cancelAnimationFrame(rafId);
-    };
-  }, [isReady, audioAlreadyActive, triggerComplete]);
-
-  // Keyboard launch & bypass: Enter / Space / Escape / ArrowDown
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (completedRef.current) return;
-      if (e.metaKey || e.ctrlKey || e.altKey) return;
-
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        triggerComplete(true);
-        return;
-      }
-
-      if (e.key === 'Enter' || e.key === ' ' || e.key === 'ArrowDown') {
-        if (e.target instanceof HTMLButtonElement) {
-          return;
-        }
-        e.preventDefault();
-        triggerComplete(true);
-      }
-    };
-
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [triggerComplete]);
 
   const roundedPct = Math.round(progress);
   const hexAddress = useMemo(() => formatBootHexAddress(progress), [progress]);
@@ -376,23 +300,12 @@ export const BootLoaderScreen: React.FC<BootLoaderScreenProps> = ({ onComplete }
     [progress]
   );
 
-  const remainingAutoSec = Math.max(
-    0,
-    ((1 - autoEnterFrac) * AUTO_ENTER_DURATION_MS) / 1000
-  ).toFixed(1);
-
   return (
     <motion.div
       className="bootloader-overlay"
       role="dialog"
       aria-modal="true"
       aria-label="Embedded Silicon POST Bootloader"
-      onClick={(e) => {
-        if (!isReady) return;
-        const target = e.target;
-        if (target instanceof Element && target.closest('button')) return;
-        triggerComplete(true);
-      }}
       initial={{ opacity: 1, scale: 1 }}
       animate={{ opacity: 1, scale: 1 }}
       exit={{
@@ -950,14 +863,7 @@ export const BootLoaderScreen: React.FC<BootLoaderScreenProps> = ({ onComplete }
                       onClick={() => triggerComplete(true)}
                     >
                       <Volume2 size={15} aria-hidden="true" />
-                      <span>Launch Portfolio · Audio On</span>
-                      {audioAlreadyActive && (
-                        <span
-                          className="bootloader-enter-countdown-bar"
-                          style={{ width: `${Math.min(100, autoEnterFrac * 100)}%` }}
-                          aria-hidden="true"
-                        />
-                      )}
+                      <span>Enter Portfolio · Audio On</span>
                     </button>
 
                     <button
@@ -965,10 +871,6 @@ export const BootLoaderScreen: React.FC<BootLoaderScreenProps> = ({ onComplete }
                       type="button"
                       className="bootloader-muted-btn"
                       onClick={() => triggerComplete(false)}
-                      onMouseEnter={() => setPauseAutoEnter(true)}
-                      onMouseLeave={() => setPauseAutoEnter(false)}
-                      onFocus={() => setPauseAutoEnter(true)}
-                      onBlur={() => setPauseAutoEnter(false)}
                     >
                       <VolumeX size={14} aria-hidden="true" />
                       <span>Muted</span>
@@ -977,17 +879,10 @@ export const BootLoaderScreen: React.FC<BootLoaderScreenProps> = ({ onComplete }
 
                   <div className="bootloader-hotkey-meta">
                     <span className="bootloader-kbd-group">
-                      <span>Click anywhere or press</span>
-                      <kbd className="bootloader-kbd">ENTER</kbd>
-                      <span>/</span>
-                      <kbd className="bootloader-kbd">SPACE</kbd>
+                      <span>Click Enter to launch portfolio</span>
                     </span>
                     <span className="bootloader-auto-timer">
-                      {audioAlreadyActive
-                        ? pauseAutoEnter
-                          ? 'Auto-enter paused'
-                          : `Auto-entering in ${remainingAutoSec}s`
-                        : 'Soundtrack armed · Ready'}
+                      Soundtrack armed · Ready
                     </span>
                   </div>
                 </div>
