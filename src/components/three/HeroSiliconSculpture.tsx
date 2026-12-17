@@ -107,6 +107,313 @@ function getCrossbarGlowTexture(): THREE.CanvasTexture {
   return tex;
 }
 
+interface CodeStreamSpec {
+  id: string;
+  accentHex: string;
+  lines: string[];
+  goldLineIndices: Set<number>;
+}
+
+const EMBEDDED_CODE_STREAMS: CodeStreamSpec[] = [
+  {
+    // Stream A: Bare-Metal C / Avionics
+    id: 'baremetal-avionics',
+    accentHex: '#67E8F9',
+    lines: [
+      'DO178C_PASS',
+      'DMA_TX_DONE',
+      'MISRA_C_OK',
+      '0xDEADBEEF',
+      'AXI_UART_ISR()',
+      'IRQ_VEC[0x13]',
+      'GIC_ACK(0x13)',
+      'MT25Q_LOCK()',
+      'CRC32_VALID',
+      'FSBL_SLOT_0',
+    ],
+    goldLineIndices: new Set([3, 6, 9]),
+  },
+  {
+    // Stream B: ARM / M68K Assembly & Registers
+    id: 'arm-m68k-asm',
+    accentHex: '#7DD3FC',
+    lines: [
+      'MSR CPSR_c,R1',
+      '0xFFFF_F000',
+      'MOV.L D0,(A1)',
+      'LDR R0,[SP]',
+      'REG_CTRL |= 1<<4',
+      'B.NE 0x0800',
+      'SVC #0x00',
+      'DSB SY',
+      'NOP // SYNC',
+      '0x4000_1000',
+    ],
+    goldLineIndices: new Set([1, 4, 9]),
+  },
+  {
+    // Stream C: Linux / Bootloader / SCP
+    id: 'linux-boot-scp',
+    accentHex: '#67E8F9',
+    lines: [
+      'YOCTO_BSP_OK',
+      'PSCI_CPU_ON',
+      'SCMI_CLK_EN',
+      'TF-A BL2',
+      'DDR_TRAIN()',
+      '0x8000_0000',
+      'CMEM_ALLOC',
+      'UBOOT_HASH',
+      'DTB_LOAD()',
+      'GOLDEN_OK',
+    ],
+    goldLineIndices: new Set([3, 5, 9]),
+  },
+  {
+    // Stream D: Verilog / FPGA / Sensor Fusion
+    id: 'verilog-fpga-fusion',
+    accentHex: '#38BDF8',
+    lines: [
+      'AXI4_WVALID',
+      'LIDAR_SYNC',
+      'always @(posedge)',
+      'SPI_TX(0x7F)',
+      'KALMAN_UPD()',
+      'IMU_QUAT_OK',
+      'I2C_START()',
+      'DE1_M68K',
+      '0x1000_00A0',
+      'TOF_72DEG',
+    ],
+    goldLineIndices: new Set([3, 8, 9]),
+  },
+];
+
+let cachedCodeStreamTextures: THREE.CanvasTexture[] | null = null;
+let cachedRippleCircleTex: THREE.CanvasTexture | null = null;
+let cachedRippleSquareTex: THREE.CanvasTexture | null = null;
+
+function drawHighlightedCodeLine(
+  ctx: CanvasRenderingContext2D,
+  line: string,
+  centerY: number,
+  isLeading: boolean,
+  isGoldAccent: boolean,
+  alpha: number
+) {
+  const fontSize = line.length > 15 ? 18 : line.length > 12 ? 19.5 : 21;
+  ctx.font = `700 ${fontSize}px "JetBrains Mono", "Fira Code", "SF Mono", Consolas, monospace`;
+  ctx.textBaseline = 'middle';
+  ctx.textAlign = 'left';
+
+  const parts = line.split(/(0x[0-9A-Fa-f_]+|1<<\d+)/g).filter(Boolean);
+  const widths = parts.map((p) => ctx.measureText(p).width);
+  const totalWidth = widths.reduce((sum, w) => sum + w, 0);
+  const maxWidth = 232;
+  const scaleX = totalWidth > maxWidth ? maxWidth / totalWidth : 1;
+
+  ctx.save();
+  ctx.translate(128, centerY);
+  ctx.scale(scaleX, 1);
+
+  let cursorX = -totalWidth * 0.5;
+  for (let i = 0; i < parts.length; i++) {
+    const part = parts[i];
+    const isHexToken = /^0x[0-9A-Fa-f_]+$|^1<<\d+$/.test(part);
+
+    let fill = '#67E8F9';
+    let glow = 'rgba(56, 189, 248, 0.9)';
+    if (isLeading) {
+      fill = isHexToken ? '#FEF08A' : '#F8FAFC';
+      glow = isHexToken ? 'rgba(250, 204, 21, 0.95)' : 'rgba(103, 232, 249, 1)';
+    } else if (isHexToken || isGoldAccent) {
+      fill = '#FACC15';
+      glow = 'rgba(250, 204, 21, 0.85)';
+    }
+
+    ctx.globalAlpha = alpha;
+    ctx.shadowColor = glow;
+    ctx.shadowBlur = isLeading ? 16 : 9;
+    ctx.fillStyle = fill;
+    ctx.fillText(part, cursorX, 0);
+
+    // Crisp inner core pass for razor-sharp readability at distance
+    ctx.shadowBlur = 0;
+    ctx.globalAlpha = Math.min(1, alpha * 0.92);
+    ctx.fillText(part, cursorX, 0);
+
+    cursorX += widths[i];
+  }
+  ctx.restore();
+}
+
+function getCodeStreamTextures(): THREE.CanvasTexture[] {
+  if (cachedCodeStreamTextures) return cachedCodeStreamTextures;
+
+  cachedCodeStreamTextures = EMBEDDED_CODE_STREAMS.map((spec) => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 256;
+    canvas.height = 512;
+    const ctx = canvas.getContext('2d')!;
+    ctx.clearRect(0, 0, 256, 512);
+
+    // Subtle luminous vertical optical carrier beam down center of stream
+    const spineGrad = ctx.createLinearGradient(0, 20, 0, 496);
+    spineGrad.addColorStop(0, 'rgba(103, 232, 249, 0)');
+    spineGrad.addColorStop(0.25, 'rgba(103, 232, 249, 0.08)');
+    spineGrad.addColorStop(0.75, 'rgba(103, 232, 249, 0.16)');
+    spineGrad.addColorStop(0.92, 'rgba(248, 250, 252, 0.34)');
+    spineGrad.addColorStop(1, 'rgba(250, 204, 21, 0)');
+    ctx.fillStyle = spineGrad;
+    ctx.fillRect(126, 20, 4, 476);
+
+    // Soft ambient vertical aura behind code column
+    const auraGrad = ctx.createRadialGradient(128, 390, 12, 128, 340, 130);
+    auraGrad.addColorStop(0, 'rgba(103, 232, 249, 0.18)');
+    auraGrad.addColorStop(0.55, 'rgba(56, 189, 248, 0.06)');
+    auraGrad.addColorStop(1, 'rgba(56, 189, 248, 0)');
+    ctx.fillStyle = auraGrad;
+    ctx.fillRect(0, 0, 256, 512);
+
+    // Render 10 vertical embedded firmware lines (tail dimmer at top -> electric white head at bottom)
+    const count = spec.lines.length;
+    const yStart = 54;
+    const yEnd = 452;
+    const step = (yEnd - yStart) / (count - 1);
+
+    for (let i = 0; i < count; i++) {
+      const progress = i / (count - 1); // 0 = top tail, 1 = bottom leading edge
+      const y = yStart + i * step;
+      const isLeading = i >= count - 2;
+      const isGoldAccent = spec.goldLineIndices.has(i);
+      const lineAlpha = 0.3 + Math.pow(progress, 1.35) * 0.7;
+
+      drawHighlightedCodeLine(ctx, spec.lines[i], y, isLeading, isGoldAccent, lineAlpha);
+    }
+
+    // Bright photon injection head bar & micro-chevron right at leading edge
+    ctx.save();
+    ctx.globalAlpha = 0.92;
+    ctx.shadowColor = 'rgba(103, 232, 249, 1)';
+    ctx.shadowBlur = 12;
+    const tipGrad = ctx.createLinearGradient(56, 474, 200, 474);
+    tipGrad.addColorStop(0, 'rgba(103, 232, 249, 0)');
+    tipGrad.addColorStop(0.5, 'rgba(248, 250, 252, 0.95)');
+    tipGrad.addColorStop(1, 'rgba(103, 232, 249, 0)');
+    ctx.fillStyle = tipGrad;
+    ctx.fillRect(56, 473, 144, 3);
+    ctx.restore();
+
+    // Soft top & bottom vertical fade mask so ribbon quads have zero hard edges
+    ctx.save();
+    ctx.globalCompositeOperation = 'destination-in';
+    const maskGrad = ctx.createLinearGradient(0, 0, 0, 512);
+    maskGrad.addColorStop(0, 'rgba(255, 255, 255, 0)');
+    maskGrad.addColorStop(0.11, 'rgba(255, 255, 255, 0.65)');
+    maskGrad.addColorStop(0.24, 'rgba(255, 255, 255, 1)');
+    maskGrad.addColorStop(0.89, 'rgba(255, 255, 255, 1)');
+    maskGrad.addColorStop(0.96, 'rgba(255, 255, 255, 0.55)');
+    maskGrad.addColorStop(1, 'rgba(255, 255, 255, 0)');
+    ctx.fillStyle = maskGrad;
+    ctx.fillRect(0, 0, 256, 512);
+    ctx.restore();
+
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.anisotropy = 4;
+    tex.needsUpdate = true;
+    return tex;
+  });
+
+  return cachedCodeStreamTextures;
+}
+
+function getImpactRippleTexture(shape: 'circle' | 'square'): THREE.CanvasTexture {
+  if (shape === 'circle' && cachedRippleCircleTex) return cachedRippleCircleTex;
+  if (shape === 'square' && cachedRippleSquareTex) return cachedRippleSquareTex;
+
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 256;
+  const ctx = canvas.getContext('2d')!;
+  ctx.clearRect(0, 0, 256, 256);
+
+  if (shape === 'circle') {
+    // Primary glowing circular energy shockwave
+    const grad = ctx.createRadialGradient(128, 128, 72, 128, 128, 122);
+    grad.addColorStop(0, 'rgba(255, 255, 255, 0)');
+    grad.addColorStop(0.45, 'rgba(255, 255, 255, 0.14)');
+    grad.addColorStop(0.72, 'rgba(255, 255, 255, 0.92)');
+    grad.addColorStop(0.82, 'rgba(255, 255, 255, 0.35)');
+    grad.addColorStop(1, 'rgba(255, 255, 255, 0)');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, 256, 256);
+
+    // Razor-sharp inner interference hairline
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.85)';
+    ctx.lineWidth = 2.4;
+    ctx.beginPath();
+    ctx.arc(128, 128, 108, 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.35)';
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.arc(128, 128, 92, 0, Math.PI * 2);
+    ctx.stroke();
+
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.needsUpdate = true;
+    cachedRippleCircleTex = tex;
+    return tex;
+  }
+
+  // High-tech rectilinear silicon-die square energy wave with chamfered corners
+  const drawChamferedRect = (inset: number, chamfer: number) => {
+    const a = inset;
+    const b = 256 - inset;
+    ctx.beginPath();
+    ctx.moveTo(a + chamfer, a);
+    ctx.lineTo(b - chamfer, a);
+    ctx.lineTo(b, a + chamfer);
+    ctx.lineTo(b, b - chamfer);
+    ctx.lineTo(b - chamfer, b);
+    ctx.lineTo(a + chamfer, b);
+    ctx.lineTo(a, b - chamfer);
+    ctx.lineTo(a, a + chamfer);
+    ctx.closePath();
+  };
+
+  ctx.save();
+  ctx.shadowColor = 'rgba(255, 255, 255, 0.95)';
+  ctx.shadowBlur = 16;
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.55)';
+  ctx.lineWidth = 8;
+  drawChamferedRect(26, 18);
+  ctx.stroke();
+
+  ctx.shadowBlur = 6;
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.96)';
+  ctx.lineWidth = 2.6;
+  drawChamferedRect(26, 18);
+  ctx.stroke();
+
+  // Inner trailing harmonic echo frame
+  ctx.shadowBlur = 4;
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.36)';
+  ctx.lineWidth = 1.6;
+  drawChamferedRect(42, 14);
+  ctx.stroke();
+  ctx.restore();
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  cachedRippleSquareTex = tex;
+  return tex;
+}
+
 function OrbitalDataNode({
   position,
   coreColor,
@@ -145,6 +452,8 @@ function OrbitalDataNode({
  *   instanced SMD decoupling capacitors, corner VRM inductors, and 16 animated radial bus lanes
  * - Floating exploded silicon stack: Substrate -> Interposer -> Photonic Crossbar -> Etched Die -> CNC Titanium Frame
  * - Live animated EUV laser lithography scan sweep across the etched multi-core die surface
+ * - 3D Embedded Firmware Code Cascade: 20 staggered luminous code ribbons dropping straight
+ *   into the etched silicon die with core injection flares and expanding cyan/gold impact ripples
  * - 3 counter-rotating holographic gyroscopic telemetry rings with glowing orbital data nodes
  * - 144-mote orbiting micro-particle quantum dust halo
  */
@@ -161,6 +470,16 @@ export function HeroSiliconSculpture({ visible }: Props) {
   const crossbarHubMatRef = useRef<THREE.MeshStandardMaterial>(null);
   const crossbarGlowMatRef = useRef<THREE.MeshBasicMaterial>(null);
 
+  const codeRainGroupRef = useRef<THREE.Group>(null);
+  const codeRibbonRefs = useRef<(THREE.Mesh | null)[]>([]);
+  const codeRibbonMatRefs = useRef<(THREE.MeshBasicMaterial | null)[]>([]);
+  const codeDropletRefs = useRef<(THREE.Mesh | null)[]>([]);
+  const codeDropletMatRefs = useRef<(THREE.MeshBasicMaterial | null)[]>([]);
+  const impactRippleRefs = useRef<(THREE.Mesh | null)[]>([]);
+  const impactRippleMatRefs = useRef<(THREE.MeshBasicMaterial | null)[]>([]);
+  const injectionFlareRefs = useRef<(THREE.Mesh | null)[]>([]);
+  const injectionFlareMatRefs = useRef<(THREE.MeshBasicMaterial | null)[]>([]);
+
   const ring1Ref = useRef<THREE.Group>(null);
   const ring2Ref = useRef<THREE.Group>(null);
   const ring3Ref = useRef<THREE.Group>(null);
@@ -169,6 +488,7 @@ export function HeroSiliconSculpture({ visible }: Props) {
   const scaleRef = useRef(visible ? 1 : 0.001);
   const rotXRef = useRef(0.42);
   const rotYRef = useRef(0);
+  const codeTimeRef = useRef(0);
 
   // High-density organic package PCB substrate texture
   const pcbTex = useMemo(
@@ -270,6 +590,74 @@ export function HeroSiliconSculpture({ visible }: Props) {
   const laserRibbonTex = useMemo(() => getLaserRibbonTexture(), []);
   const laserCurtainTex = useMemo(() => getLaserCurtainTexture(), []);
   const crossbarGlowTex = useMemo(() => getCrossbarGlowTexture(), []);
+  const codeStreamTextures = useMemo(() => getCodeStreamTextures(), []);
+  const rippleCircleTex = useMemo(() => getImpactRippleTexture('circle'), []);
+  const rippleSquareTex = useMemo(() => getImpactRippleTexture('square'), []);
+  const unitPlaneGeo = useMemo(() => new THREE.PlaneGeometry(1, 1), []);
+
+  // 20 Staggered 3D Falling Embedded Firmware Code Columns directly above the etched silicon die
+  const codeColumns = useMemo(() => {
+    let seed = 4172026;
+    const rand = () => {
+      seed = (seed * 16807) % 2147483647;
+      return (seed - 1) / 2147483646;
+    };
+
+    const ringDefs = [
+      { count: 4, radius: 0.17, angleOffset: 0.38 },
+      { count: 8, radius: 0.37, angleOffset: 0.14 },
+      { count: 8, radius: 0.54, angleOffset: 0.52 },
+    ];
+
+    const cols: {
+      x: number;
+      z: number;
+      streamIndex: number;
+      height: number;
+      width: number;
+      speed: number;
+      phase: number;
+      yawOffset: number;
+      peakOpacity: number;
+      dropletColor: string;
+    }[] = [];
+
+    let idx = 0;
+    for (const ring of ringDefs) {
+      for (let k = 0; k < ring.count; k++) {
+        const ang = ring.angleOffset + (k / ring.count) * Math.PI * 2 + (rand() - 0.5) * 0.22;
+        const r = ring.radius + (rand() - 0.5) * 0.065;
+        const x = THREE.MathUtils.clamp(Math.cos(ang) * r, -0.58, 0.58);
+        const z = THREE.MathUtils.clamp(Math.sin(ang) * r, -0.58, 0.58);
+        const height = 0.68 + rand() * 0.18;
+        cols.push({
+          x,
+          z,
+          streamIndex: idx % 4,
+          height,
+          width: height * 0.5, // Matches 256x512 CanvasTexture 1:2 aspect ratio
+          speed: 0.27 + rand() * 0.15,
+          phase: (idx / 20 + rand() * 0.065) % 1,
+          yawOffset: (rand() - 0.5) * 0.42,
+          peakOpacity: 0.86 + rand() * 0.14,
+          dropletColor: idx % 4 === 1 ? '#FACC15' : '#67E8F9',
+        });
+        idx++;
+      }
+    }
+    return cols;
+  }, []);
+
+  // 4 Expanding/Fading Silicon Die Absorption Impact Ripples (alternating circular & square)
+  const impactRipples = useMemo(
+    () => [
+      { shape: 'circle' as const, color: '#67E8F9', speed: 0.44, phase: 0.0, rotZ: 0 },
+      { shape: 'square' as const, color: '#FACC15', speed: 0.44, phase: 0.25, rotZ: 0 },
+      { shape: 'circle' as const, color: '#38BDF8', speed: 0.44, phase: 0.5, rotZ: 0 },
+      { shape: 'square' as const, color: '#67E8F9', speed: 0.44, phase: 0.75, rotZ: 0 },
+    ],
+    []
+  );
 
   // Underside BGA solder ball matrix (outer 3-ring perimeter + central 4x4 thermal pad array)
   const bgaBalls = useMemo<[number, number, number][]>(() => {
@@ -468,8 +856,9 @@ export function HeroSiliconSculpture({ visible }: Props) {
   useEffect(() => {
     return () => {
       particleGeometry.dispose();
+      unitPlaneGeo.dispose();
     };
-  }, [particleGeometry]);
+  }, [particleGeometry, unitPlaneGeo]);
 
   // Precomputed orbital node positions for the 3 gyroscopic rings
   const ring1Nodes = useMemo<[number, number, number][]>(() => {
@@ -581,6 +970,98 @@ export function HeroSiliconSculpture({ visible }: Props) {
       particlesRef.current.rotation.y = -t * 0.09;
       particlesRef.current.rotation.x = Math.sin(t * 0.28) * 0.08;
       particlesRef.current.position.y = Math.sin(t * 0.6) * 0.04;
+    }
+
+    // 7. 3D Embedded Firmware Code Cascade & Silicon Die Absorption Impact Ripples
+    if (visible) {
+      codeTimeRef.current += dt;
+    }
+    const ct = codeTimeRef.current;
+    const codeVis = visible ? Math.min(1, scaleRef.current) : 0;
+    if (codeRainGroupRef.current) {
+      codeRainGroupRef.current.visible = visible && isShown;
+    }
+
+    if (visible && isShown) {
+      const dieTopY = (dieRef.current ? dieRef.current.position.y : 0.41) + 0.032;
+      const yTop = 2.4;
+      const yAbsorbEnd = dieTopY - 0.055; // ~0.385, seamlessly absorbed into silicon die
+
+      for (let i = 0; i < codeColumns.length; i++) {
+        const col = codeColumns[i];
+        const p = (ct * col.speed + col.phase) % 1;
+        const yLead = yTop + (yAbsorbEnd - yTop) * p;
+
+        // Gentle high-altitude fade-in -> intense chip-entry surge -> seamless silicon absorption
+        const fadeInRaw = THREE.MathUtils.clamp((yTop - yLead) / 0.68, 0, 1);
+        const fadeIn = fadeInRaw * fadeInRaw * (3 - 2 * fadeInRaw);
+
+        const surgeRaw = THREE.MathUtils.clamp((0.86 - yLead) / 0.4, 0, 1);
+        const entrySurge = 1 + 0.38 * surgeRaw * surgeRaw;
+
+        const absorbRaw = THREE.MathUtils.clamp((yLead - yAbsorbEnd) / 0.095, 0, 1);
+        const absorbFade = absorbRaw * absorbRaw * (3 - 2 * absorbRaw);
+
+        const flicker = 0.92 + 0.08 * Math.sin(ct * (7.5 + col.speed * 14) + col.phase * 19);
+        const ribbonOpacity = Math.min(1, col.peakOpacity * fadeIn * entrySurge * absorbFade * flicker) * codeVis;
+
+        const ribbonMesh = codeRibbonRefs.current[i];
+        const ribbonMat = codeRibbonMatRefs.current[i];
+        if (ribbonMesh) {
+          // Visible leading text sits at ~10% from quad bottom, so center offset = +0.40 * height
+          ribbonMesh.position.y = yLead + col.height * 0.4;
+          ribbonMesh.rotation.y = -rotYRef.current + col.yawOffset;
+        }
+        if (ribbonMat) {
+          ribbonMat.opacity = ribbonOpacity;
+        }
+
+        // Leading photon injection streak riding down into the silicon die
+        const dropMesh = codeDropletRefs.current[i];
+        const dropMat = codeDropletMatRefs.current[i];
+        if (dropMesh) {
+          dropMesh.position.y = Math.max(dieTopY + 0.06, yLead + 0.07);
+          dropMesh.rotation.y = -rotYRef.current;
+        }
+        if (dropMat) {
+          const dropFade = THREE.MathUtils.clamp((yLead - (dieTopY - 0.03)) / 0.08, 0, 1);
+          dropMat.opacity = Math.min(1, 0.72 * fadeIn * entrySurge * dropFade) * codeVis;
+        }
+
+        // Core absorption surface flare for the 8 inner/mid code streams as they hit the die
+        if (i < 8) {
+          const flareMesh = injectionFlareRefs.current[i];
+          const flareMat = injectionFlareMatRefs.current[i];
+          const impactProximity = 1 - THREE.MathUtils.clamp(Math.abs(yLead - (dieTopY + 0.02)) / 0.16, 0, 1);
+          const impactIntensity = impactProximity * impactProximity;
+          if (flareMesh) {
+            const s = 0.08 + impactIntensity * 0.22;
+            flareMesh.scale.set(s, s, 1);
+          }
+          if (flareMat) {
+            flareMat.opacity = impactIntensity * 0.88 * codeVis;
+          }
+        }
+      }
+
+      // Expanding cyan & gold circular/square energy impact ripples across the silicon die surface
+      for (let i = 0; i < impactRipples.length; i++) {
+        const rip = impactRipples[i];
+        const rp = (ct * rip.speed + rip.phase) % 1;
+        const eased = 1 - Math.pow(1 - rp, 2.2);
+        const size = 0.16 + eased * 1.14;
+        const fadeIn = Math.min(1, rp / 0.09);
+        const fadeOut = Math.pow(1 - rp, 1.75);
+
+        const ripMesh = impactRippleRefs.current[i];
+        const ripMat = impactRippleMatRefs.current[i];
+        if (ripMesh) {
+          ripMesh.scale.set(size, size, 1);
+        }
+        if (ripMat) {
+          ripMat.opacity = 0.88 * fadeIn * fadeOut * codeVis;
+        }
+      }
     }
   });
 
@@ -853,6 +1334,62 @@ export function HeroSiliconSculpture({ visible }: Props) {
               </group>
             ))}
           </group>
+
+          {/* Silicon Die Absorption Impact Ripples & Core Injection Surface Flares */}
+          <group visible={visible}>
+            {impactRipples.map((rip, idx) => (
+              <mesh
+                key={`die-impact-ripple-${idx}`}
+                ref={(el) => {
+                  impactRippleRefs.current[idx] = el;
+                }}
+                geometry={unitPlaneGeo}
+                position={[0, 0.0345 + idx * 0.0004, 0]}
+                rotation={[-Math.PI / 2, 0, rip.rotZ]}
+                renderOrder={4}
+              >
+                <meshBasicMaterial
+                  ref={(el) => {
+                    impactRippleMatRefs.current[idx] = el;
+                  }}
+                  map={rip.shape === 'circle' ? rippleCircleTex : rippleSquareTex}
+                  color={rip.color}
+                  transparent
+                  opacity={0}
+                  blending={THREE.AdditiveBlending}
+                  depthWrite={false}
+                  toneMapped={false}
+                />
+              </mesh>
+            ))}
+
+            {/* Pin-Point Core Injection Surface Flares synced with inner/mid falling code streams */}
+            {codeColumns.slice(0, 8).map((col, idx) => (
+              <mesh
+                key={`die-inject-flare-${idx}`}
+                ref={(el) => {
+                  injectionFlareRefs.current[idx] = el;
+                }}
+                geometry={unitPlaneGeo}
+                position={[col.x, 0.0358, col.z]}
+                rotation={[-Math.PI / 2, 0, 0]}
+                renderOrder={5}
+              >
+                <meshBasicMaterial
+                  ref={(el) => {
+                    injectionFlareMatRefs.current[idx] = el;
+                  }}
+                  map={particleSprite}
+                  color={col.dropletColor}
+                  transparent
+                  opacity={0}
+                  blending={THREE.AdditiveBlending}
+                  depthWrite={false}
+                  toneMapped={false}
+                />
+              </mesh>
+            ))}
+          </group>
         </group>
 
         {/* TIER 5: Hovering CNC Machined Titanium Frame Ring */}
@@ -913,6 +1450,65 @@ export function HeroSiliconSculpture({ visible }: Props) {
                   opacity={0.32}
                   blending={THREE.AdditiveBlending}
                   depthWrite={false}
+                  toneMapped={false}
+                />
+              </mesh>
+            </group>
+          ))}
+        </group>
+
+        {/* =================================================================
+            3D EMBEDDED FIRMWARE CODE CASCADE (DROPPING STRAIGHT INTO DIE)
+           ================================================================= */}
+        <group ref={codeRainGroupRef} visible={visible}>
+          {codeColumns.map((col, idx) => (
+            <group key={`code-col-${idx}`}>
+              {/* Glowing Vertical Embedded Code Stream Ribbon */}
+              <mesh
+                ref={(el) => {
+                  codeRibbonRefs.current[idx] = el;
+                }}
+                geometry={unitPlaneGeo}
+                position={[col.x, 1.5, col.z]}
+                scale={[col.width, col.height, 1]}
+                renderOrder={6}
+              >
+                <meshBasicMaterial
+                  ref={(el) => {
+                    codeRibbonMatRefs.current[idx] = el;
+                  }}
+                  map={codeStreamTextures[col.streamIndex]}
+                  color="#FFFFFF"
+                  transparent
+                  opacity={0}
+                  blending={THREE.AdditiveBlending}
+                  depthWrite={false}
+                  side={THREE.DoubleSide}
+                  toneMapped={false}
+                />
+              </mesh>
+
+              {/* Slim Vertical Leading Photon Injection Streak */}
+              <mesh
+                ref={(el) => {
+                  codeDropletRefs.current[idx] = el;
+                }}
+                geometry={unitPlaneGeo}
+                position={[col.x, 1.1, col.z]}
+                scale={[0.026, 0.22, 1]}
+                renderOrder={6}
+              >
+                <meshBasicMaterial
+                  ref={(el) => {
+                    codeDropletMatRefs.current[idx] = el;
+                  }}
+                  map={laserCurtainTex}
+                  color={col.dropletColor}
+                  transparent
+                  opacity={0}
+                  blending={THREE.AdditiveBlending}
+                  depthWrite={false}
+                  side={THREE.DoubleSide}
                   toneMapped={false}
                 />
               </mesh>

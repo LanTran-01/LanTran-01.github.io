@@ -1,8 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AnimatePresence } from 'framer-motion';
 import { EXPERIENCE_ZONES, NAV_ZONES, getThemeForZone } from './data/portfolioData';
 import type { ExperienceZone, HotspotInfo, InspectMode, ZoneId } from './types/portfolio';
+import { zoneMusicEngine } from './audio/zoneMusicEngine';
+import { BootLoaderScreen } from './components/layout/BootLoaderScreen';
 import { SceneStage3D } from './components/three/SceneStage3D';
 import { NavigationChrome } from './components/sections/NavigationChrome';
+import { AudioControllerHud } from './components/sections/AudioControllerHud';
 import { HeroZone } from './components/sections/HeroZone';
 import { CompanyZone } from './components/sections/CompanyZone';
 import { ContactZone } from './components/sections/ContactZone';
@@ -66,16 +70,80 @@ function getDeterministicZoneIndex(container: HTMLElement): number {
 
 export default function App() {
   const scrollContainerRef = useRef<HTMLDivElement>(null);
+  const [booting, setBooting] = useState(true);
+  const [pendingAudioUnlock, setPendingAudioUnlock] = useState(false);
   const [activeZone, setActiveZone] = useState<ZoneId>('hero');
   const [inspectingZoneId, setInspectingZoneId] = useState<ExperienceZone['id'] | null>(null);
   const [inspectMode, setInspectMode] = useState<InspectMode>('machine');
   const [activeHotspot, setActiveHotspot] = useState<HotspotInfo | null>(null);
+
+  const bootingRef = useRef(booting);
+  bootingRef.current = booting;
 
   const activeZoneRef = useRef<ZoneId>(activeZone);
   activeZoneRef.current = activeZone;
 
   const inspectingZoneIdRef = useRef<ExperienceZone['id'] | null>(inspectingZoneId);
   inspectingZoneIdRef.current = inspectingZoneId;
+
+  const handleBootComplete = useCallback((withAudio: boolean) => {
+    setBooting(false);
+    const targetZone = inspectingZoneIdRef.current ?? activeZoneRef.current;
+
+    if (!withAudio) {
+      setPendingAudioUnlock(false);
+      zoneMusicEngine.setMuted(true);
+      return;
+    }
+
+    void zoneMusicEngine.unlockAndPlay(targetZone).then((started) => {
+      if (!started) {
+        setPendingAudioUnlock(true);
+      } else {
+        setPendingAudioUnlock(false);
+      }
+    });
+  }, []);
+
+  // If the boot sequence auto-completed without a direct user gesture and the browser
+  // held the AudioContext suspended, seamlessly start the zone soundtrack on first tap/key.
+  useEffect(() => {
+    if (!pendingAudioUnlock) return;
+
+    const unlockOnGesture = (e: Event) => {
+      const target = e.target;
+      // Let AudioControllerHud handle direct clicks on its own controls to avoid double-toggle
+      if (target instanceof Element && target.closest('.audio-hud')) {
+        setPendingAudioUnlock(false);
+        return;
+      }
+
+      if (zoneMusicEngine.getState().isPlaying) {
+        setPendingAudioUnlock(false);
+        return;
+      }
+
+      const zone = inspectingZoneIdRef.current ?? activeZoneRef.current;
+      void zoneMusicEngine.unlockAndPlay(zone).then((started) => {
+        if (started) {
+          setPendingAudioUnlock(false);
+        }
+      });
+    };
+
+    window.addEventListener('pointerdown', unlockOnGesture, { passive: true });
+    window.addEventListener('keydown', unlockOnGesture, { passive: true });
+    return () => {
+      window.removeEventListener('pointerdown', unlockOnGesture);
+      window.removeEventListener('keydown', unlockOnGesture);
+    };
+  }, [pendingAudioUnlock]);
+
+  useEffect(() => {
+    return () => {
+      zoneMusicEngine.dispose();
+    };
+  }, []);
 
   const programmaticTargetRef = useRef<{
     index: number;
@@ -236,7 +304,7 @@ export default function App() {
     };
 
     const onWheel = (e: WheelEvent) => {
-      if (inspectingZoneIdRef.current) return;
+      if (bootingRef.current || inspectingZoneIdRef.current) return;
       if (e.ctrlKey || e.metaKey) return;
       if (Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
       if (window.innerWidth <= DESKTOP_BREAKPOINT_PX || !hasUniformZoneHeights(container)) {
@@ -405,6 +473,7 @@ export default function App() {
   // Keyboard navigation: Escape closes inspect mode; ArrowUp/ArrowDown steps between snap zones
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (bootingRef.current) return;
       if (e.key === 'Escape' && inspectingZoneIdRef.current) {
         handleCloseInspect();
         return;
@@ -476,10 +545,17 @@ export default function App() {
         onJumpTo={scrollToZone}
       />
 
+      {/* Per-Zone Procedural Soundtrack Controller HUD */}
+      <AudioControllerHud
+        activeZone={inspectingZoneId ?? activeZone}
+        accentColor={currentTheme.primary}
+        hidden={booting || Boolean(inspectingZone)}
+      />
+
       {/* Apple-Style Mandatory Vertical Scroll-Snap Chapters */}
       <main
         ref={scrollContainerRef}
-        className={`snap-scroller ${inspectingZone ? 'snap-scroller--locked' : ''}`}
+        className={`snap-scroller ${booting || inspectingZone ? 'snap-scroller--locked' : ''}`}
         data-active-zone={activeZone}
       >
         <HeroZone isActive={activeZone === 'hero'} onJumpTo={scrollToZone} />
@@ -510,6 +586,11 @@ export default function App() {
         onSwitchZone={handleSwitchInspectZone}
         onDismissHotspot={() => setActiveHotspot(null)}
       />
+
+      {/* Embedded Silicon POST Bootloader Sequence */}
+      <AnimatePresence>
+        {booting && <BootLoaderScreen onComplete={handleBootComplete} />}
+      </AnimatePresence>
     </div>
   );
 }

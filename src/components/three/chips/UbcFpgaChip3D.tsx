@@ -14,12 +14,12 @@ interface Props {
 }
 
 /**
- * ULTRA-DETAILED UBC OPEN-CAVITY CYCLONE FPGA + MOTOROLA 68000 SILICON PACKAGE
- * - Authentic VLSI / CMOS open-cavity ceramic-navy QFP/BGA package
+ * ULTRA-DETAILED DE1-SoC · CYCLONE V 5CSEMA5F31C6N + M68K SILICON PACKAGE
+ * - Authentic VLSI / CMOS open-cavity ceramic QFP/BGA inspection package
  * - 112 instanced gold gull-wing lead frame pins fanning around all 4 sides
  * - 48 fine gold wire-bonds bridging the silicon die perimeter bond pads to lead fingers
- * - Iridescent VLSI/CMOS Configurable Logic Block (CLB) floorplan with raised silicon tiles:
- *     Motorola 68000 CPU Core + Quartus ROM/DRAM Controllers + SPI / I2C / CAN Bus IP Cores
+ * - Iridescent VLSI/CMOS Cyclone V SoC FPGA floorplan:
+ *     M68000 SOFT-CORE + 64MB SDRAM / ROM + HPS CORTEX-A9 + SPI / I2C / CAN IP
  * - Animated gold address/data bus clock pulses + floating optical quartz inspection lid
  */
 export function UbcFpgaChip3D({ liftSpreader }: Props) {
@@ -27,61 +27,50 @@ export function UbcFpgaChip3D({ liftSpreader }: Props) {
 
   const fpgaDieTex = useMemo(
     () =>
-      getSiliconDieTexture('ubc-fpga-m68k', 'ALTERA CYCLONE FPGA · MOTOROLA 68000', '#E2B857', [
+      getSiliconDieTexture('de1soc-cyclone5-m68k', 'DE1-SoC · CYCLONE V 5CSEMA5 · M68K', '#E2B857', [
         {
           x: 0.03,
           y: 0.03,
           w: 0.46,
-          h: 0.48,
-          label: 'M68000 CPU',
-          sublabel: '16/32-BIT SOFT-CORE',
+          h: 0.42,
+          label: 'M68000 SOFT-CORE',
+          sublabel: '16/32-BIT CYCLONE V FABRIC',
           color: '#E2B857',
-          cellsX: 4,
+          cellsX: 5,
           cellsY: 4,
         },
         {
-          x: 0.52,
+          x: 0.51,
           y: 0.03,
-          w: 0.45,
-          h: 0.48,
-          label: 'ROM / DRAM IP',
-          sublabel: 'QUARTUS MEM CTRL',
+          w: 0.46,
+          h: 0.42,
+          label: '64MB SDRAM / ROM',
+          sublabel: 'ISSI + EPCS128 MEM CTRL',
           color: '#38BDF8',
           cellsX: 5,
           cellsY: 4,
         },
         {
           x: 0.03,
-          y: 0.55,
-          w: 0.3,
-          h: 0.34,
-          label: 'SPI IP',
-          sublabel: 'VERILOG MASTER',
+          y: 0.48,
+          w: 0.46,
+          h: 0.41,
+          label: 'HPS CORTEX-A9',
+          sublabel: 'DUAL-CORE + 1GB DDR3',
           color: '#60A5FA',
-          cellsX: 3,
-          cellsY: 3,
+          cellsX: 4,
+          cellsY: 4,
         },
         {
-          x: 0.35,
-          y: 0.55,
-          w: 0.3,
-          h: 0.34,
-          label: 'I2C IP',
-          sublabel: 'DUAL-LINE CORE',
-          color: '#F59E0B',
-          cellsX: 3,
-          cellsY: 3,
-        },
-        {
-          x: 0.67,
-          y: 0.55,
-          w: 0.3,
-          h: 0.34,
-          label: 'CAN IP',
-          sublabel: 'BUS TRANSCEIVER',
+          x: 0.51,
+          y: 0.48,
+          w: 0.46,
+          h: 0.41,
+          label: 'SPI / I2C / CAN IP',
+          sublabel: 'VERILOG PERIPHERAL BUS',
           color: '#4ADE80',
-          cellsX: 3,
-          cellsY: 3,
+          cellsX: 4,
+          cellsY: 4,
         },
       ]),
     []
@@ -113,14 +102,14 @@ export function UbcFpgaChip3D({ liftSpreader }: Props) {
     return arr;
   }, []);
 
-  // Animated gold M68K address/data bus clock pulses across the FPGA silicon floorplan
+  // Animated gold M68K / HPS-to-FPGA bridge address/data bus clock pulses
   const busLanes = useMemo<BusLaneSpec[]>(() => {
     return [
-      { start: [-0.25, 0.116, -0.22], end: [0.34, 0.116, -0.22], speed: 0.7, phase: 0.0 },
-      { start: [0.34, 0.116, -0.1], end: [-0.25, 0.116, -0.1], speed: 0.68, phase: 0.45 },
-      { start: [-0.22, 0.116, 0.04], end: [-0.22, 0.116, 0.4], speed: 0.58, phase: 0.18 },
-      { start: [0.02, 0.116, 0.04], end: [0.02, 0.116, 0.4], speed: 0.62, phase: 0.52 },
-      { start: [0.28, 0.116, 0.04], end: [0.28, 0.116, 0.4], speed: 0.55, phase: 0.8 },
+      { start: [-0.32, 0.116, -0.24], end: [0.34, 0.116, -0.24], speed: 0.72, phase: 0.0 },
+      { start: [0.34, 0.116, -0.14], end: [-0.32, 0.116, -0.14], speed: 0.68, phase: 0.42 },
+      { start: [-0.26, 0.116, -0.04], end: [-0.26, 0.116, 0.36], speed: 0.6, phase: 0.18 },
+      { start: [0.24, 0.116, -0.04], end: [0.24, 0.116, 0.36], speed: 0.64, phase: 0.54 },
+      { start: [-0.3, 0.116, 0.24], end: [0.32, 0.116, 0.24], speed: 0.56, phase: 0.78 },
     ];
   }, []);
 
@@ -134,10 +123,10 @@ export function UbcFpgaChip3D({ liftSpreader }: Props) {
 
   return (
     <group>
-      {/* Ceramic UBC-Navy QFP Open-Cavity Package Body */}
+      {/* Ceramic Dark-Navy/Obsidian QFP Open-Cavity Package Body */}
       <mesh castShadow receiveShadow position={[0, 0, 0]}>
         <boxGeometry args={[2.06, 0.13, 2.06]} />
-        <meshStandardMaterial color="#0A1F40" metalness={0.58} roughness={0.34} />
+        <meshStandardMaterial color="#0D172A" metalness={0.58} roughness={0.34} />
       </mesh>
       {/* Recessed Gold Cavity Well Floor */}
       <mesh position={[0, 0.068, 0]}>
@@ -153,7 +142,7 @@ export function UbcFpgaChip3D({ liftSpreader }: Props) {
       ].map((wall, idx) => (
         <mesh key={`wall-${idx}`} position={wall.pos as [number, number, number]} castShadow>
           <boxGeometry args={wall.size as [number, number, number]} />
-          <meshStandardMaterial color="#0D274D" metalness={0.62} roughness={0.3} />
+          <meshStandardMaterial color="#13223D" metalness={0.62} roughness={0.3} />
         </mesh>
       ))}
 
@@ -164,7 +153,7 @@ export function UbcFpgaChip3D({ liftSpreader }: Props) {
       </mesh>
 
       {/* =================================================================
-          EXPOSED CMOS / VLSI CYCLONE FPGA + MOTOROLA 68000 SILICON DIE
+          EXPOSED CMOS / VLSI CYCLONE V 5CSEMA5F31C6N + M68K SILICON DIE
          ================================================================= */}
       <mesh position={[0, 0.092, 0]} castShadow>
         <boxGeometry args={[1.24, 0.04, 1.24]} />
@@ -189,13 +178,12 @@ export function UbcFpgaChip3D({ liftSpreader }: Props) {
       <group ref={glassLidRef} position={[0, 0.54, 0]}>
         <mesh>
           <boxGeometry args={[1.64, 0.022, 1.64]} />
-          <meshPhysicalMaterial
+          <meshStandardMaterial
             color="#DBEAFE"
-            metalness={0.1}
-            roughness={0.06}
+            metalness={0.28}
+            roughness={0.08}
             transparent
             opacity={0.22}
-            clearcoat={1}
           />
         </mesh>
         {/* Gold Seal Ring around Quartz Lid */}

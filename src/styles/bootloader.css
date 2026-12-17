@@ -1,0 +1,997 @@
+/* ==========================================================================
+   EMBEDDED SILICON POST & FIRMWARE BOOTLOADER OVERLAY
+   Studio-grade dark obsidian instrumentation aesthetic
+   ========================================================================== */
+
+.bootloader-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  width: 100vw;
+  height: 100dvh;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  background-color: #06080c;
+  color: var(--text-primary, #f5f7fa);
+  font-family: var(--font-sans, 'Inter', sans-serif);
+  user-select: none;
+  isolation: isolate;
+}
+
+/* ---------- Atmospheric Metallic Depth & Tactile Grain ---------- */
+
+.bootloader-bg {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.bootloader-radial-metallic {
+  position: absolute;
+  inset: -12%;
+  background:
+    radial-gradient(
+      ellipse 56% 52% at 32% 48%,
+      rgba(120, 183, 201, 0.085) 0%,
+      rgba(120, 183, 201, 0.025) 38%,
+      transparent 70%
+    ),
+    radial-gradient(
+      ellipse 44% 46% at 72% 56%,
+      rgba(200, 146, 90, 0.065) 0%,
+      rgba(200, 146, 90, 0.018) 42%,
+      transparent 72%
+    ),
+    radial-gradient(
+      circle at 50% 50%,
+      rgba(28, 35, 48, 0.42) 0%,
+      rgba(6, 8, 12, 0.96) 76%
+    );
+}
+
+.bootloader-wafer-grid {
+  position: absolute;
+  inset: 0;
+  opacity: 0.24;
+  background-image:
+    linear-gradient(to right, rgba(255, 255, 255, 0.035) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(255, 255, 255, 0.035) 1px, transparent 1px);
+  background-size: 64px 64px;
+  mask-image: radial-gradient(ellipse 76% 72% at 50% 50%, #000 32%, transparent 90%);
+  -webkit-mask-image: radial-gradient(ellipse 76% 72% at 50% 50%, #000 32%, transparent 90%);
+}
+
+.bootloader-vignette {
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(
+    ellipse 86% 84% at 50% 50%,
+    transparent 45%,
+    rgba(3, 4, 7, 0.78) 100%
+  );
+}
+
+.bootloader-grain {
+  position: absolute;
+  inset: 0;
+  opacity: 0.042;
+  background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 200 200' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+  mix-blend-mode: overlay;
+}
+
+/* ---------- Top Instrument Header Bar ---------- */
+
+.bootloader-topbar {
+  position: relative;
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 20px 36px 0;
+}
+
+.bootloader-identity {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.bootloader-die-pip {
+  width: 9px;
+  height: 9px;
+  border-radius: 2px;
+  background: linear-gradient(135deg, #d7a169 0%, #78b7c9 100%);
+  box-shadow: 0 0 10px rgba(120, 183, 201, 0.35);
+  flex-shrink: 0;
+}
+
+.bootloader-identity-title {
+  font-family: var(--font-display, 'Space Grotesk', sans-serif);
+  font-size: 12.5px;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: rgba(245, 247, 250, 0.92);
+}
+
+.bootloader-identity-divider {
+  width: 1px;
+  height: 13px;
+  background: rgba(255, 255, 255, 0.16);
+}
+
+.bootloader-identity-meta {
+  font-family: var(--font-mono, 'JetBrains Mono', monospace);
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  color: rgba(218, 227, 240, 0.56);
+}
+
+.bootloader-skip-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 14px;
+  border-radius: 7px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  font-family: var(--font-mono, 'JetBrains Mono', monospace);
+  font-size: 11.5px;
+  font-weight: 500;
+  letter-spacing: 0.06em;
+  color: rgba(235, 240, 248, 0.78);
+  transition:
+    background-color 0.2s ease,
+    border-color 0.2s ease,
+    color 0.2s ease,
+    transform 0.2s var(--ease-apple, cubic-bezier(0.22, 1, 0.36, 1));
+}
+
+.bootloader-skip-btn:hover {
+  background: rgba(255, 255, 255, 0.09);
+  border-color: rgba(255, 255, 255, 0.24);
+  color: #ffffff;
+  transform: translateX(1px);
+}
+
+.bootloader-skip-btn:focus-visible {
+  outline: 2px solid rgba(245, 247, 250, 0.7);
+  outline-offset: 2px;
+}
+
+/* ---------- Main Centered Studio Workbench Grid ---------- */
+
+.bootloader-stage {
+  position: relative;
+  z-index: 3;
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  max-width: 1260px;
+  margin: 0 auto;
+  padding: 16px 36px;
+  display: grid;
+  grid-template-columns: minmax(0, 1.16fr) minmax(380px, 0.84fr);
+  align-items: center;
+  gap: 36px;
+}
+
+/* ---------- Centerpiece SVG Silicon Lithography Diagram ---------- */
+
+.bootloader-silicon-col {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+}
+
+.bootloader-diagram-frame {
+  position: relative;
+  width: 100%;
+  max-width: 640px;
+  aspect-ratio: 600 / 440;
+}
+
+.bootloader-svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+  overflow: visible;
+}
+
+/* Rotating Precision Reticle Rings */
+.boot-reticle-outer {
+  transform-origin: 300px 220px;
+  animation: bootSpinCW 42s linear infinite;
+}
+
+.boot-reticle-inner {
+  transform-origin: 300px 220px;
+  animation: bootSpinCCW 26s linear infinite;
+}
+
+.boot-reticle-scan {
+  transform-origin: 300px 220px;
+  animation: bootSpinCW 4.8s linear infinite;
+  transition: opacity 0.6s ease;
+}
+
+.boot-reticle-scan--locked {
+  opacity: 0.14;
+}
+
+@keyframes bootSpinCW {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes bootSpinCCW {
+  from {
+    transform: rotate(360deg);
+  }
+  to {
+    transform: rotate(0deg);
+  }
+}
+
+/* Copper / Cyan PCB & Interposer Bus Traces */
+.boot-trace-ghost {
+  fill: none;
+  stroke: rgba(255, 255, 255, 0.065);
+  stroke-width: 1.4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.boot-trace-ghost--sub {
+  stroke: rgba(255, 255, 255, 0.042);
+  stroke-width: 1;
+}
+
+.boot-trace-live {
+  fill: none;
+  stroke-width: 1.85;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-dasharray: 100;
+  stroke-dashoffset: 100;
+  transition:
+    stroke-dashoffset 0.52s cubic-bezier(0.22, 1, 0.36, 1),
+    stroke 0.45s ease,
+    opacity 0.35s ease;
+}
+
+.boot-trace-live--active {
+  stroke-dashoffset: 0;
+}
+
+.boot-trace-sub-live {
+  fill: none;
+  stroke-width: 1.05;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-dasharray: 100;
+  stroke-dashoffset: 100;
+  opacity: 0.65;
+  transition:
+    stroke-dashoffset 0.6s cubic-bezier(0.22, 1, 0.36, 1) 0.06s,
+    stroke 0.45s ease,
+    opacity 0.35s ease;
+}
+
+.boot-trace-sub-live--active {
+  stroke-dashoffset: 0;
+}
+
+.boot-trace-pulse {
+  fill: none;
+  stroke-width: 2.2;
+  stroke-linecap: round;
+  stroke-dasharray: 9 91;
+  stroke-dashoffset: 100;
+  opacity: 0;
+  transition: opacity 0.35s ease;
+}
+
+.boot-trace-pulse--active {
+  opacity: 0.92;
+  animation: bootBusFlow 1.75s linear infinite;
+}
+
+@keyframes bootBusFlow {
+  0% {
+    stroke-dashoffset: 100;
+  }
+  100% {
+    stroke-dashoffset: 0;
+  }
+}
+
+/* Silicon Die Core */
+.boot-die-core-label {
+  font-family: var(--font-display, 'Space Grotesk', sans-serif);
+  font-size: 22px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  fill: #f5f7fa;
+  text-anchor: middle;
+}
+
+.boot-die-core-sub {
+  font-family: var(--font-mono, 'JetBrains Mono', monospace);
+  font-size: 8.5px;
+  font-weight: 500;
+  letter-spacing: 0.24em;
+  fill: rgba(218, 227, 240, 0.72);
+  text-anchor: middle;
+}
+
+.boot-die-core-rev {
+  font-family: var(--font-mono, 'JetBrains Mono', monospace);
+  font-size: 6.5px;
+  letter-spacing: 0.14em;
+  fill: rgba(200, 146, 90, 0.72);
+  text-anchor: middle;
+}
+
+/* Career Subsystem Hardware Nodes */
+.boot-node-group {
+  transition: opacity 0.38s ease;
+}
+
+.boot-node-plate {
+  fill: rgba(11, 14, 20, 0.88);
+  stroke: rgba(255, 255, 255, 0.11);
+  stroke-width: 1;
+  transition:
+    fill 0.38s ease,
+    stroke 0.38s ease;
+}
+
+.boot-node-group--active .boot-node-plate {
+  fill: rgba(15, 19, 27, 0.94);
+  stroke: var(--node-border, rgba(255, 255, 255, 0.32));
+}
+
+.boot-node-bar {
+  fill: rgba(255, 255, 255, 0.16);
+  transition: fill 0.36s ease;
+}
+
+.boot-node-group--active .boot-node-bar {
+  fill: var(--node-color);
+}
+
+.boot-node-led {
+  fill: rgba(255, 255, 255, 0.16);
+  transition: fill 0.36s ease;
+}
+
+.boot-node-group--active .boot-node-led {
+  fill: var(--node-color);
+}
+
+.boot-node-led-halo {
+  fill: var(--node-color);
+  opacity: 0;
+  transition: opacity 0.45s ease;
+}
+
+.boot-node-group--active .boot-node-led-halo {
+  opacity: 0.28;
+}
+
+.boot-node-pad-ring {
+  fill: #090c12;
+  stroke: rgba(255, 255, 255, 0.2);
+  stroke-width: 1.2;
+  transition: stroke 0.36s ease;
+}
+
+.boot-node-group--active .boot-node-pad-ring {
+  stroke: var(--node-color);
+}
+
+.boot-node-pad-core {
+  fill: rgba(255, 255, 255, 0.18);
+  transition: fill 0.36s ease;
+}
+
+.boot-node-group--active .boot-node-pad-core {
+  fill: var(--node-color);
+}
+
+.boot-node-name {
+  font-family: var(--font-display, 'Space Grotesk', sans-serif);
+  font-size: 12.5px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  fill: rgba(235, 240, 248, 0.42);
+  transition: fill 0.36s ease;
+}
+
+.boot-node-group--active .boot-node-name {
+  fill: #f5f7fa;
+}
+
+.boot-node-sub {
+  font-family: var(--font-mono, 'JetBrains Mono', monospace);
+  font-size: 8.5px;
+  font-weight: 500;
+  letter-spacing: 0.11em;
+  fill: rgba(218, 227, 240, 0.3);
+  transition: fill 0.36s ease;
+}
+
+.boot-node-group--active .boot-node-sub {
+  fill: rgba(218, 227, 240, 0.74);
+}
+
+.boot-node-state {
+  font-family: var(--font-mono, 'JetBrains Mono', monospace);
+  font-size: 7.5px;
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  fill: rgba(218, 227, 240, 0.25);
+  transition: fill 0.36s ease;
+}
+
+.boot-node-group--active .boot-node-state {
+  fill: var(--node-color);
+}
+
+.boot-xtal-label {
+  font-family: var(--font-mono, 'JetBrains Mono', monospace);
+  font-size: 8px;
+  letter-spacing: 0.14em;
+  fill: rgba(218, 227, 240, 0.42);
+}
+
+.boot-xtal-sub {
+  font-family: var(--font-mono, 'JetBrains Mono', monospace);
+  font-size: 7px;
+  letter-spacing: 0.12em;
+  fill: rgba(120, 183, 201, 0.56);
+}
+
+/* Subsystem Bus Strip Below Diagram */
+.bootloader-bus-legend {
+  margin-top: 10px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  font-family: var(--font-mono, 'JetBrains Mono', monospace);
+  font-size: 10.5px;
+  letter-spacing: 0.08em;
+  color: rgba(218, 227, 240, 0.5);
+}
+
+.bootloader-bus-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.bootloader-bus-swatch {
+  width: 14px;
+  height: 2px;
+  border-radius: 1px;
+}
+
+.bootloader-bus-swatch--copper {
+  background: #c8925a;
+}
+
+.bootloader-bus-swatch--cyan {
+  background: #78b7c9;
+}
+
+/* ---------- Right Telemetry POST Console Panel ---------- */
+
+.bootloader-console-col {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.bootloader-console-panel {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  border-radius: 12px;
+  background: rgba(10, 13, 19, 0.84);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  backdrop-filter: blur(18px);
+  overflow: hidden;
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.55);
+}
+
+.bootloader-console-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 18px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  background: rgba(255, 255, 255, 0.025);
+}
+
+.bootloader-console-title-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+}
+
+.bootloader-console-led {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #c8925a;
+  transition: background-color 0.35s ease, box-shadow 0.35s ease;
+}
+
+.bootloader-console-led--ready {
+  background: #22c55e;
+  box-shadow: 0 0 8px rgba(34, 197, 94, 0.55);
+}
+
+.bootloader-console-port {
+  font-family: var(--font-mono, 'JetBrains Mono', monospace);
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.09em;
+  color: rgba(235, 240, 248, 0.78);
+}
+
+.bootloader-hex-readout {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-family: var(--font-mono, 'JetBrains Mono', monospace);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.06em;
+  color: rgba(120, 183, 201, 0.9);
+}
+
+.bootloader-hex-label {
+  font-size: 9.5px;
+  letter-spacing: 0.12em;
+  color: rgba(218, 227, 240, 0.42);
+}
+
+/* POST Log Lines */
+.bootloader-log-body {
+  padding: 16px 18px 14px;
+  min-height: 214px;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-start;
+  gap: 9px;
+  font-family: var(--font-mono, 'JetBrains Mono', monospace);
+  font-size: 11.5px;
+  line-height: 1.48;
+}
+
+.bootloader-log-line {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  opacity: 0;
+  transform: translateY(4px);
+  animation: bootLineIn 0.24s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@keyframes bootLineIn {
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.bootloader-log-ts {
+  color: rgba(218, 227, 240, 0.4);
+  flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.bootloader-log-domain {
+  color: #c8925a;
+  font-weight: 600;
+  flex-shrink: 0;
+}
+
+.bootloader-log-domain--ready {
+  color: #78b7c9;
+}
+
+.bootloader-log-msg {
+  color: rgba(235, 240, 248, 0.84);
+  word-break: break-word;
+}
+
+.bootloader-log-status {
+  color: #22c55e;
+  font-weight: 600;
+  margin-left: 5px;
+}
+
+.bootloader-log-line--final .bootloader-log-msg {
+  color: #ffffff;
+  font-weight: 600;
+}
+
+.bootloader-cursor-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 2px;
+  color: rgba(218, 227, 240, 0.45);
+  font-size: 11px;
+}
+
+.bootloader-cursor-block {
+  display: inline-block;
+  width: 6px;
+  height: 12px;
+  background: rgba(120, 183, 201, 0.85);
+  animation: bootCursorBlink 0.9s steps(2, start) infinite;
+}
+
+@keyframes bootCursorBlink {
+  0%,
+  49% {
+    opacity: 1;
+  }
+  50%,
+  100% {
+    opacity: 0.15;
+  }
+}
+
+/* Segmented Hardware Progress Bar */
+.bootloader-progress-section {
+  padding: 14px 18px 16px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  background: rgba(255, 255, 255, 0.015);
+}
+
+.bootloader-progress-meta {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  margin-bottom: 9px;
+}
+
+.bootloader-progress-phase {
+  font-family: var(--font-mono, 'JetBrains Mono', monospace);
+  font-size: 10.5px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: rgba(218, 227, 240, 0.62);
+}
+
+.bootloader-progress-phase--ready {
+  color: #f5f7fa;
+}
+
+.bootloader-progress-pct {
+  font-family: var(--font-mono, 'JetBrains Mono', monospace);
+  font-size: 15px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.04em;
+  color: #f5f7fa;
+}
+
+.bootloader-progress-track {
+  position: relative;
+  height: 10px;
+  width: 100%;
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  overflow: hidden;
+}
+
+.bootloader-progress-fill {
+  position: relative;
+  height: 100%;
+  background: linear-gradient(90deg, #98a8bc 0%, #78b7c9 62%, #e8eff7 100%);
+  transform-origin: left center;
+  will-change: width;
+}
+
+.bootloader-progress-ticks {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  grid-template-columns: repeat(24, 1fr);
+  pointer-events: none;
+}
+
+.bootloader-progress-tick {
+  border-right: 1px solid rgba(6, 8, 12, 0.72);
+}
+
+.bootloader-progress-tick:last-child {
+  border-right: none;
+}
+
+/* Interactive Launch Controls */
+.bootloader-launch-area {
+  min-height: 92px;
+  padding: 14px 18px 18px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+}
+
+.bootloader-booting-hint {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-family: var(--font-mono, 'JetBrains Mono', monospace);
+  font-size: 11px;
+  color: rgba(218, 227, 240, 0.48);
+}
+
+.bootloader-node-counter {
+  font-variant-numeric: tabular-nums;
+  color: rgba(235, 240, 248, 0.75);
+}
+
+.bootloader-actions-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  animation: bootActionsIn 0.34s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@keyframes bootActionsIn {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.bootloader-actions-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.bootloader-enter-btn {
+  position: relative;
+  overflow: hidden;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  padding: 11px 20px;
+  border-radius: 8px;
+  background: #f5f7fa;
+  color: #07090d;
+  font-family: var(--font-display, 'Space Grotesk', sans-serif);
+  font-size: 13.5px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  transition:
+    background-color 0.2s ease,
+    transform 0.2s var(--ease-apple, cubic-bezier(0.22, 1, 0.36, 1));
+}
+
+.bootloader-enter-btn:hover {
+  background: #ffffff;
+  transform: translateY(-1px);
+}
+
+.bootloader-enter-btn:active {
+  transform: translateY(0);
+}
+
+.bootloader-enter-btn:focus-visible {
+  outline: 2px solid #78b7c9;
+  outline-offset: 2px;
+}
+
+.bootloader-enter-countdown-bar {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  height: 2.5px;
+  background: linear-gradient(90deg, #c8925a 0%, #3a8da8 100%);
+  transform-origin: left center;
+}
+
+.bootloader-muted-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  font-family: var(--font-sans, 'Inter', sans-serif);
+  font-size: 12.5px;
+  font-weight: 500;
+  color: rgba(218, 227, 240, 0.68);
+  transition: color 0.2s ease, background-color 0.2s ease;
+}
+
+.bootloader-muted-btn:hover {
+  color: #f5f7fa;
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.bootloader-muted-btn:focus-visible {
+  outline: 2px solid rgba(245, 247, 250, 0.65);
+  outline-offset: 2px;
+}
+
+.bootloader-hotkey-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-family: var(--font-mono, 'JetBrains Mono', monospace);
+  font-size: 10.5px;
+  color: rgba(218, 227, 240, 0.48);
+}
+
+.bootloader-kbd-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.bootloader-kbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.13);
+  font-family: var(--font-mono, 'JetBrains Mono', monospace);
+  font-size: 9.5px;
+  color: rgba(235, 240, 248, 0.78);
+}
+
+.bootloader-auto-timer {
+  font-variant-numeric: tabular-nums;
+  color: rgba(120, 183, 201, 0.82);
+}
+
+/* ---------- Bottom Telemetry Footer ---------- */
+
+.bootloader-footer {
+  position: relative;
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 0 36px 20px;
+  font-family: var(--font-mono, 'JetBrains Mono', monospace);
+  font-size: 10.5px;
+  letter-spacing: 0.08em;
+  color: rgba(218, 227, 240, 0.4);
+}
+
+.bootloader-footer-left,
+.bootloader-footer-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.bootloader-footer-sep {
+  opacity: 0.35;
+}
+
+/* ---------- Responsive Layout ---------- */
+
+@media (max-width: 1040px) {
+  .bootloader-stage {
+    grid-template-columns: minmax(0, 1fr) minmax(350px, 0.92fr);
+    gap: 24px;
+    padding: 12px 24px;
+  }
+
+  .bootloader-topbar {
+    padding: 16px 24px 0;
+  }
+
+  .bootloader-footer {
+    padding: 0 24px 16px;
+  }
+}
+
+@media (max-width: 860px) {
+  .bootloader-overlay {
+    overflow-y: auto;
+  }
+
+  .bootloader-topbar {
+    padding: 14px 18px 0;
+  }
+
+  .bootloader-identity-divider,
+  .bootloader-identity-meta {
+    display: none;
+  }
+
+  .bootloader-stage {
+    grid-template-columns: 1fr;
+    align-content: center;
+    gap: 16px;
+    padding: 12px 18px;
+  }
+
+  .bootloader-diagram-frame {
+    max-width: 460px;
+  }
+
+  .bootloader-bus-legend {
+    margin-top: 4px;
+    font-size: 9.5px;
+  }
+
+  .bootloader-log-body {
+    min-height: 176px;
+    padding: 12px 14px;
+    gap: 7px;
+    font-size: 10.5px;
+  }
+
+  .bootloader-progress-section,
+  .bootloader-launch-area {
+    padding: 12px 14px;
+  }
+
+  .bootloader-launch-area {
+    min-height: 82px;
+  }
+
+  .bootloader-footer {
+    padding: 4px 18px 14px;
+    font-size: 9.5px;
+  }
+
+  .bootloader-footer-right {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .boot-reticle-outer,
+  .boot-reticle-inner,
+  .boot-reticle-scan,
+  .boot-trace-pulse--active,
+  .bootloader-cursor-block {
+    animation: none;
+  }
+
+  .boot-trace-live,
+  .boot-trace-sub-live {
+    transition-duration: 0.08s;
+  }
+}
