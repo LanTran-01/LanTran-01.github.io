@@ -71,7 +71,7 @@ function getDeterministicZoneIndex(container: HTMLElement): number {
 export default function App() {
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const [booting, setBooting] = useState(true);
-  const [pendingAudioUnlock, setPendingAudioUnlock] = useState(false);
+  const [pendingAudioUnlock, setPendingAudioUnlock] = useState(true);
   const [activeZone, setActiveZone] = useState<ZoneId>('hero');
   const [inspectingZoneId, setInspectingZoneId] = useState<ExperienceZone['id'] | null>(null);
   const [inspectMode, setInspectMode] = useState<InspectMode>('machine');
@@ -80,22 +80,37 @@ export default function App() {
   const bootingRef = useRef(booting);
   bootingRef.current = booting;
 
+  const userMutedRef = useRef(false);
+
   const activeZoneRef = useRef<ZoneId>(activeZone);
   activeZoneRef.current = activeZone;
 
   const inspectingZoneIdRef = useRef<ExperienceZone['id'] | null>(inspectingZoneId);
   inspectingZoneIdRef.current = inspectingZoneId;
 
+  // Attempt immediate autoplay-by-default on initial mount (starts right away whenever
+  // the browser permits autoplay, and falls back seamlessly to first-gesture unlock otherwise).
+  useEffect(() => {
+    const initialZone = inspectingZoneIdRef.current ?? activeZoneRef.current;
+    void zoneMusicEngine.unlockAndPlay(initialZone).then((started) => {
+      if (started) {
+        setPendingAudioUnlock(false);
+      }
+    });
+  }, []);
+
   const handleBootComplete = useCallback((withAudio: boolean) => {
     setBooting(false);
     const targetZone = inspectingZoneIdRef.current ?? activeZoneRef.current;
 
     if (!withAudio) {
+      userMutedRef.current = true;
       setPendingAudioUnlock(false);
       zoneMusicEngine.setMuted(true);
       return;
     }
 
+    userMutedRef.current = false;
     void zoneMusicEngine.unlockAndPlay(targetZone).then((started) => {
       if (!started) {
         setPendingAudioUnlock(true);
@@ -105,15 +120,23 @@ export default function App() {
     });
   }, []);
 
-  // If the boot sequence auto-completed without a direct user gesture and the browser
-  // held the AudioContext suspended, seamlessly start the zone soundtrack on first tap/key.
+  // Keep music armed by default: if browser autoplay policy held AudioContext suspended,
+  // unlock and start playing instantaneously on the user's very first tap, click, or keypress.
   useEffect(() => {
     if (!pendingAudioUnlock) return;
 
     const unlockOnGesture = (e: Event) => {
+      if (userMutedRef.current) {
+        setPendingAudioUnlock(false);
+        return;
+      }
+
       const target = e.target;
-      // Let AudioControllerHud handle direct clicks on its own controls to avoid double-toggle
-      if (target instanceof Element && target.closest('.audio-hud')) {
+      // Respect explicit "Enter Muted" click and avoid double-toggling the audio HUD itself
+      if (
+        target instanceof Element &&
+        (target.closest('#bootloader-enter-muted-btn') || target.closest('.audio-hud'))
+      ) {
         setPendingAudioUnlock(false);
         return;
       }
@@ -131,11 +154,20 @@ export default function App() {
       });
     };
 
-    window.addEventListener('pointerdown', unlockOnGesture, { passive: true });
-    window.addEventListener('keydown', unlockOnGesture, { passive: true });
+    const opts: AddEventListenerOptions = { capture: true, passive: true };
+    window.addEventListener('pointerdown', unlockOnGesture, opts);
+    window.addEventListener('mousedown', unlockOnGesture, opts);
+    window.addEventListener('touchstart', unlockOnGesture, opts);
+    window.addEventListener('touchend', unlockOnGesture, opts);
+    window.addEventListener('click', unlockOnGesture, opts);
+    window.addEventListener('keydown', unlockOnGesture, opts);
     return () => {
-      window.removeEventListener('pointerdown', unlockOnGesture);
-      window.removeEventListener('keydown', unlockOnGesture);
+      window.removeEventListener('pointerdown', unlockOnGesture, opts);
+      window.removeEventListener('mousedown', unlockOnGesture, opts);
+      window.removeEventListener('touchstart', unlockOnGesture, opts);
+      window.removeEventListener('touchend', unlockOnGesture, opts);
+      window.removeEventListener('click', unlockOnGesture, opts);
+      window.removeEventListener('keydown', unlockOnGesture, opts);
     };
   }, [pendingAudioUnlock]);
 

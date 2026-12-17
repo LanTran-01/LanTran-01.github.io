@@ -202,11 +202,11 @@ export const AudioControllerHud: React.FC<AudioControllerHudProps> = ({
       >
         <span key={`${activeZone}-${audioState.isPlaying ? 'on' : 'idle'}`} className="audio-hud-track-swap">
           <span className="audio-hud-title">
-            {!audioState.isPlaying ? 'Enable Sound' : track.title}
+            {track.title}
           </span>
           <span className="audio-hud-sub">
             {!audioState.isPlaying
-              ? `${track.title} · ${track.bpm} BPM`
+              ? `Tap / Click for Audio · ${track.mood}`
               : audioState.isMuted
                 ? `Muted · ${track.bpm} BPM`
                 : `${track.bpm} BPM · ${track.mood}`}

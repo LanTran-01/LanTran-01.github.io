@@ -375,6 +375,12 @@ export const BootLoaderScreen: React.FC<BootLoaderScreenProps> = ({ onComplete }
       role="dialog"
       aria-modal="true"
       aria-label="Embedded Silicon POST Bootloader"
+      onClick={(e) => {
+        if (!isReady) return;
+        const target = e.target;
+        if (target instanceof Element && target.closest('button')) return;
+        triggerComplete(true);
+      }}
       initial={{ opacity: 1, scale: 1 }}
       animate={{ opacity: 1, scale: 1 }}
       exit={{
