@@ -371,9 +371,15 @@ a {
   overflow-y: auto;
   overflow-x: hidden;
   overscroll-behavior-y: none;
-  scroll-snap-type: y mandatory;
-  scroll-behavior: smooth;
+  scroll-snap-type: none;
+  scroll-behavior: auto;
   scrollbar-width: none;
+}
+
+@media (max-width: 960px) {
+  .snap-scroller {
+    scroll-snap-type: y mandatory;
+  }
 }
 
 .snap-scroller::-webkit-scrollbar {

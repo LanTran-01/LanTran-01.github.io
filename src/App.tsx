@@ -12,12 +12,12 @@ import { CompanyZone } from './components/sections/CompanyZone';
 import { ContactZone } from './components/sections/ContactZone';
 import { ExperienceDetailDrawer } from './components/detail/ExperienceDetailDrawer';
 
-const WHEEL_COOLDOWN_MS = 520;
-const WHEEL_TAIL_INERTIA_WINDOW_MS = 380;
-const WHEEL_DELTA_THRESHOLD = 18;
+const SCROLL_TWEEN_MS = 460;
+const WHEEL_MIN_COOLDOWN_MS = 420;
+const WHEEL_GESTURE_SILENCE_MS = 190;
+const WHEEL_DELTA_THRESHOLD = 22;
 const WHEEL_ACCUM_RESET_MS = 140;
-const SCROLL_IDLE_SNAP_MS = 120;
-const PROGRAMMATIC_LOCK_MS = 900;
+const SCROLL_IDLE_SNAP_MS = 160;
 const DESKTOP_BREAKPOINT_PX = 960;
 
 function hasUniformZoneHeights(container: HTMLElement): boolean {
@@ -177,20 +177,21 @@ export default function App() {
     };
   }, []);
 
+  const scrollTweenRafRef = useRef<number | null>(null);
   const programmaticTargetRef = useRef<{
     index: number;
     targetTop: number;
-    expiresAt: number;
   } | null>(null);
 
+  const wheelGestureLockedRef = useRef(false);
+  const wheelUnlockTimerRef = useRef<number | null>(null);
+  const wheelMinFloorRef = useRef(Number.POSITIVE_INFINITY);
   const lastWheelStepTimeRef = useRef(0);
   const lastWheelStepDirRef = useRef(0);
   const lastWheelEventTimeRef = useRef(0);
-  const lastWheelAbsDeltaRef = useRef(0);
   const wheelDeltaAccumRef = useRef(0);
   const wheelAccumResetTimerRef = useRef<number | null>(null);
   const idleSnapTimerRef = useRef<number | null>(null);
-  const lastSafetySnapTopRef = useRef<number | null>(null);
 
   const inspectingZone = useMemo(
     () => EXPERIENCE_ZONES.find((z) => z.id === inspectingZoneId) ?? null,
@@ -209,6 +210,13 @@ export default function App() {
     }
   }, []);
 
+  const cancelScrollTween = useCallback(() => {
+    if (scrollTweenRafRef.current !== null) {
+      window.cancelAnimationFrame(scrollTweenRafRef.current);
+      scrollTweenRafRef.current = null;
+    }
+  }, []);
+
   const scrollToZoneIndex = useCallback(
     (index: number, instant = false) => {
       const clamped = Math.max(0, Math.min(NAV_ZONES.length - 1, index));
@@ -216,26 +224,46 @@ export default function App() {
       const container = scrollContainerRef.current;
 
       commitActiveZone(zone.id);
-      lastSafetySnapTopRef.current = null;
+      cancelScrollTween();
 
       if (!container) return;
 
       const targetTop = getZoneTargetTop(container, clamped);
 
-      if (instant) {
+      if (instant || Math.abs(container.scrollTop - targetTop) <= 1) {
         programmaticTargetRef.current = null;
-        container.scrollTo({ top: targetTop, behavior: 'instant' as ScrollBehavior });
+        container.scrollTop = targetTop;
         return;
       }
+
+      const startTop = container.scrollTop;
+      const distance = targetTop - startTop;
+      const startTime = performance.now();
 
       programmaticTargetRef.current = {
         index: clamped,
         targetTop,
-        expiresAt: performance.now() + PROGRAMMATIC_LOCK_MS,
       };
-      container.scrollTo({ top: targetTop, behavior: 'smooth' });
+
+      const stepTween = (now: number) => {
+        const elapsed = now - startTime;
+        const t = Math.min(1, elapsed / SCROLL_TWEEN_MS);
+        // Smooth Apple cubic-quartic ease-out curve landing on exact targetTop with zero overshoot
+        const eased = 1 - Math.pow(1 - t, 3.2);
+        container.scrollTop = startTop + distance * eased;
+
+        if (t < 1) {
+          scrollTweenRafRef.current = window.requestAnimationFrame(stepTween);
+        } else {
+          scrollTweenRafRef.current = null;
+          container.scrollTop = targetTop;
+          programmaticTargetRef.current = null;
+        }
+      };
+
+      scrollTweenRafRef.current = window.requestAnimationFrame(stepTween);
     },
-    [commitActiveZone]
+    [commitActiveZone, cancelScrollTween]
   );
 
   const scrollToZone = useCallback(
@@ -248,8 +276,8 @@ export default function App() {
     [scrollToZoneIndex]
   );
 
-  // Deterministic scroll-position tracking, desktop wheel-event zone stepper,
-  // scrollend + 120ms idle safety snap, and resize alignment.
+  // Deterministic scroll-position tracking, gesture-latched desktop trackpad/mouse stepper,
+  // mobile/touch idle alignment, and resize alignment.
   useEffect(() => {
     const container = scrollContainerRef.current;
     if (!container) return;
@@ -261,11 +289,23 @@ export default function App() {
       }
     };
 
+    const scheduleGestureUnlock = () => {
+      if (wheelUnlockTimerRef.current !== null) {
+        window.clearTimeout(wheelUnlockTimerRef.current);
+      }
+      wheelUnlockTimerRef.current = window.setTimeout(() => {
+        wheelGestureLockedRef.current = false;
+        wheelMinFloorRef.current = Number.POSITIVE_INFINITY;
+        wheelDeltaAccumRef.current = 0;
+        wheelUnlockTimerRef.current = null;
+      }, WHEEL_GESTURE_SILENCE_MS);
+    };
+
     const finalizeSnap = () => {
       clearIdleSnapTimer();
       if (inspectingZoneIdRef.current) return;
-
-      programmaticTargetRef.current = null;
+      // Never fight or reverse an active deterministic rAF scroll transition
+      if (programmaticTargetRef.current || scrollTweenRafRef.current !== null) return;
 
       const idx = getDeterministicZoneIndex(container);
       const zone = NAV_ZONES[idx];
@@ -276,16 +316,8 @@ export default function App() {
       const drift = Math.abs(container.scrollTop - targetTop);
 
       if (uniform) {
-        if (drift > 2 && lastSafetySnapTopRef.current !== targetTop) {
-          lastSafetySnapTopRef.current = targetTop;
-          programmaticTargetRef.current = {
-            index: idx,
-            targetTop,
-            expiresAt: performance.now() + 450,
-          };
-          container.scrollTo({ top: targetTop, behavior: 'smooth' });
-        } else if (drift <= 2) {
-          lastSafetySnapTopRef.current = null;
+        if (drift > 2) {
+          scrollToZoneIndex(idx, false);
         }
       } else {
         const el = document.getElementById(`zone-${zone.id}`);
@@ -295,11 +327,8 @@ export default function App() {
           const viewTop = container.scrollTop;
           const viewBottom = viewTop + container.clientHeight;
           const straddlingBoundary = viewTop < secTop - 2 || viewBottom > secBottom + 2;
-          if (straddlingBoundary && drift > 2 && lastSafetySnapTopRef.current !== targetTop) {
-            lastSafetySnapTopRef.current = targetTop;
-            container.scrollTo({ top: targetTop, behavior: 'smooth' });
-          } else if (!straddlingBoundary) {
-            lastSafetySnapTopRef.current = null;
+          if (straddlingBoundary && drift > 2) {
+            scrollToZoneIndex(idx, false);
           }
         }
       }
@@ -308,38 +337,30 @@ export default function App() {
     const onScroll = () => {
       if (inspectingZoneIdRef.current) return;
 
-      const now = performance.now();
-      const target = programmaticTargetRef.current;
-
-      if (target && now < target.expiresAt) {
-        if (Math.abs(container.scrollTop - target.targetTop) <= 2) {
-          programmaticTargetRef.current = null;
-          lastSafetySnapTopRef.current = null;
-        }
-      } else {
-        programmaticTargetRef.current = null;
-        const idx = getDeterministicZoneIndex(container);
-        commitActiveZone(NAV_ZONES[idx].id);
+      // While our deterministic rAF tween is driving scrollTop, keep activeZone locked to target
+      if (programmaticTargetRef.current || scrollTweenRafRef.current !== null) {
+        clearIdleSnapTimer();
+        return;
       }
+
+      const idx = getDeterministicZoneIndex(container);
+      commitActiveZone(NAV_ZONES[idx].id);
 
       clearIdleSnapTimer();
       idleSnapTimerRef.current = window.setTimeout(finalizeSnap, SCROLL_IDLE_SNAP_MS);
     };
 
-    const onScrollEnd = () => {
-      finalizeSnap();
-    };
-
-    const onUserScrollStart = () => {
+    const onTouchStart = () => {
+      // Only touch drags cancel an in-flight programmatic scroll; desktop clicks never should
+      cancelScrollTween();
       programmaticTargetRef.current = null;
-      lastSafetySnapTopRef.current = null;
     };
 
     const onWheel = (e: WheelEvent) => {
       if (bootingRef.current || inspectingZoneIdRef.current) return;
       if (e.ctrlKey || e.metaKey) return;
       if (Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
-      if (window.innerWidth <= DESKTOP_BREAKPOINT_PX || !hasUniformZoneHeights(container)) {
+      if (window.innerWidth <= DESKTOP_BREAKPOINT_PX) {
         return;
       }
 
@@ -352,28 +373,44 @@ export default function App() {
 
       const absDelta = Math.abs(delta);
       const dtSinceLastEvent = now - lastWheelEventTimeRef.current;
-      const prevAbsDelta = lastWheelAbsDeltaRef.current;
       lastWheelEventTimeRef.current = now;
-      lastWheelAbsDeltaRef.current = absDelta;
 
-      if (absDelta < 1) return;
+      if (absDelta < 0.5) return;
 
-      // Absorb trackpad momentum during cooldown so a single gesture steps cleanly by one zone
-      if (now - lastWheelStepTimeRef.current < WHEEL_COOLDOWN_MS) {
+      // Trackpad kinetic-inertia gesture latch:
+      // After stepping a zone, swallow EVERY decaying inertia event (even 2s+ macOS/Windows
+      // touchpad tails and tiny finger-lift recoil wobbles) until either:
+      //   1. The wheel stream goes genuinely silent for WHEEL_GESTURE_SILENCE_MS (190ms), OR
+      //   2. After WHEEL_MIN_COOLDOWN_MS (420ms), an unmistakable NEW deliberate gesture arrives
+      //      (discrete mouse notch, sharp acceleration spike >= 2.8x floor, or strong reversal).
+      if (wheelGestureLockedRef.current) {
+        scheduleGestureUnlock();
+        const elapsedSinceStep = now - lastWheelStepTimeRef.current;
+
+        if (elapsedSinceStep < WHEEL_MIN_COOLDOWN_MS) {
+          wheelMinFloorRef.current = Math.min(wheelMinFloorRef.current, absDelta);
+          wheelDeltaAccumRef.current = 0;
+          return;
+        }
+
+        const isDiscreteMouseClick =
+          e.deltaMode !== 0 || (dtSinceLastEvent >= 55 && absDelta >= 80);
+        const isDeliberateSameDirSpike =
+          Math.sign(delta) === lastWheelStepDirRef.current &&
+          absDelta >= Math.max(36, wheelMinFloorRef.current * 2.8);
+        const isDeliberateReverseSwipe =
+          Math.sign(delta) !== lastWheelStepDirRef.current && absDelta >= 28;
+
+        if (!isDiscreteMouseClick && !isDeliberateSameDirSpike && !isDeliberateReverseSwipe) {
+          wheelMinFloorRef.current = Math.min(wheelMinFloorRef.current, absDelta);
+          wheelDeltaAccumRef.current = 0;
+          return;
+        }
+
+        // Unmistakable new deliberate gesture — release latch and process this event cleanly
+        wheelGestureLockedRef.current = false;
+        wheelMinFloorRef.current = Number.POSITIVE_INFINITY;
         wheelDeltaAccumRef.current = 0;
-        return;
-      }
-
-      // Suppress decaying tail inertia from a long trackpad flick immediately after cooldown
-      const isDecayingTailInertia =
-        Math.sign(delta) === lastWheelStepDirRef.current &&
-        dtSinceLastEvent < 75 &&
-        absDelta <= prevAbsDelta * 1.15 &&
-        absDelta < 30 &&
-        now - lastWheelStepTimeRef.current < WHEEL_COOLDOWN_MS + WHEEL_TAIL_INERTIA_WINDOW_MS;
-      if (isDecayingTailInertia) {
-        wheelDeltaAccumRef.current = 0;
-        return;
       }
 
       if (
@@ -404,16 +441,21 @@ export default function App() {
       const baseIdx = currentIdx >= 0 ? currentIdx : getDeterministicZoneIndex(container);
       const nextIdx = Math.max(0, Math.min(NAV_ZONES.length - 1, baseIdx + direction));
 
+      // Always latch the gesture (even at top/bottom boundary) so tail inertia stays suppressed
+      wheelGestureLockedRef.current = true;
+      wheelMinFloorRef.current = absDelta;
+      lastWheelStepTimeRef.current = now;
+      lastWheelStepDirRef.current = direction;
+      scheduleGestureUnlock();
+
       if (nextIdx === baseIdx) {
         const boundaryTop = getZoneTargetTop(container, baseIdx);
         if (Math.abs(container.scrollTop - boundaryTop) > 2) {
-          container.scrollTo({ top: boundaryTop, behavior: 'smooth' });
+          scrollToZoneIndex(baseIdx, false);
         }
         return;
       }
 
-      lastWheelStepTimeRef.current = now;
-      lastWheelStepDirRef.current = direction;
       scrollToZoneIndex(nextIdx, false);
     };
 
@@ -426,8 +468,9 @@ export default function App() {
         resizeRafId = null;
         const idx = NAV_ZONES.findIndex((z) => z.id === activeZoneRef.current);
         if (idx >= 0) {
-          const targetTop = getZoneTargetTop(container, idx);
-          container.scrollTo({ top: targetTop, behavior: 'instant' as ScrollBehavior });
+          cancelScrollTween();
+          programmaticTargetRef.current = null;
+          container.scrollTop = getZoneTargetTop(container, idx);
         }
       });
     };
@@ -437,20 +480,21 @@ export default function App() {
     commitActiveZone(NAV_ZONES[initialIdx].id);
 
     container.addEventListener('scroll', onScroll, { passive: true });
-    container.addEventListener('scrollend', onScrollEnd, { passive: true });
     container.addEventListener('wheel', onWheel, { passive: false });
-    container.addEventListener('pointerdown', onUserScrollStart, { passive: true });
-    container.addEventListener('touchstart', onUserScrollStart, { passive: true });
+    container.addEventListener('touchstart', onTouchStart, { passive: true });
     window.addEventListener('resize', onResize, { passive: true });
 
     return () => {
       container.removeEventListener('scroll', onScroll);
-      container.removeEventListener('scrollend', onScrollEnd);
       container.removeEventListener('wheel', onWheel);
-      container.removeEventListener('pointerdown', onUserScrollStart);
-      container.removeEventListener('touchstart', onUserScrollStart);
+      container.removeEventListener('touchstart', onTouchStart);
       window.removeEventListener('resize', onResize);
       clearIdleSnapTimer();
+      cancelScrollTween();
+      if (wheelUnlockTimerRef.current !== null) {
+        window.clearTimeout(wheelUnlockTimerRef.current);
+        wheelUnlockTimerRef.current = null;
+      }
       if (wheelAccumResetTimerRef.current !== null) {
         window.clearTimeout(wheelAccumResetTimerRef.current);
         wheelAccumResetTimerRef.current = null;
@@ -459,7 +503,7 @@ export default function App() {
         window.cancelAnimationFrame(resizeRafId);
       }
     };
-  }, [commitActiveZone, scrollToZoneIndex]);
+  }, [commitActiveZone, scrollToZoneIndex, cancelScrollTween]);
 
   const handleOpenInspect = useCallback(
     (zoneId: ExperienceZone['id'], mode: InspectMode = 'chip') => {
